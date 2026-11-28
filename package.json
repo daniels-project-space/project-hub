@@ -10,7 +10,7 @@
     "deploy:convex": "convex deploy",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run && node --test scripts/binance-bridge.test.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
