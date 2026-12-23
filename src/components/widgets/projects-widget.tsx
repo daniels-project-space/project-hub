@@ -35,7 +35,7 @@ const STATUS_LABEL: Record<AppStatus, string> = {
 function ProjectRow({ app }: { app: AppEntry }) {
   const dot = STATUS_DOT[app.status];
   const statusText = STATUS_LABEL[app.status];
-  const href = app.vercelUrl ?? app.githubUrl ?? "#";
+  const href = app.vercelUrl ?? app.accessInfoUrl ?? app.githubUrl ?? "#";
   const isClickable = href !== "#";
   const openInNewTab = app.openInNewTab !== false;
 
@@ -193,6 +193,7 @@ function ExpandedProjectRow({ app }: { app: AppEntry }) {
               <ExternalLink className="w-3 h-3" /> Live
             </a>
           )}
+          {app.accessInfoUrl && <a href={app.accessInfoUrl} className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-paper-faint hover:text-brass transition-colors">Access details</a>}
           {app.githubUrl && (
             <a
               href={app.githubUrl}
@@ -203,7 +204,7 @@ function ExpandedProjectRow({ app }: { app: AppEntry }) {
               <GitFork className="w-3 h-3" /> Source
             </a>
           )}
-          {!app.vercelUrl && !app.githubUrl && (
+          {!app.vercelUrl && !app.githubUrl && !app.accessInfoUrl && (
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-paper-faint/50">
               no links yet
             </span>

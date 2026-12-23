@@ -343,7 +343,9 @@ function AppsMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   if (!open) return null;
 
   const onPick = (a: AppEntry) => {
-    if (a.vercelUrl) {
+    if (a.accessInfoUrl) {
+      window.location.assign(a.accessInfoUrl);
+    } else if (a.vercelUrl) {
       if (a.openInNewTab === false) {
         window.location.assign(a.vercelUrl);
       } else {
@@ -369,7 +371,7 @@ function AppsMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
               {g.label}
             </div>
             {g.apps.map((a) => {
-              const launchable = Boolean(a.vercelUrl);
+              const launchable = Boolean(a.vercelUrl || a.accessInfoUrl);
               return (
                 <button
                   key={a.slug}
