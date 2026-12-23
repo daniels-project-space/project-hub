@@ -10,7 +10,7 @@ const STATUS_DOT: Record<AppEntry["status"], string> = {
 };
 
 export function AppTile({ app }: { app: AppEntry }) {
-  const href = app.vercelUrl ?? app.previewUrl ?? app.githubUrl ?? "#";
+  const href = app.vercelUrl ?? app.previewUrl ?? app.accessInfoUrl ?? app.githubUrl ?? "#";
   const isExternal = href !== "#";
   const openInNewTab = !href.startsWith("/") && app.openInNewTab !== false;
 
@@ -47,7 +47,7 @@ export function AppTile({ app }: { app: AppEntry }) {
         href={href}
         target={openInNewTab ? "_blank" : undefined}
         rel={openInNewTab ? "noreferrer" : undefined}
-        aria-label={`Open ${app.name}`}
+        aria-label={app.accessInfoUrl && href === app.accessInfoUrl ? `View access details for ${app.name}` : `Open ${app.name}`}
         data-jarvis-id={`app:${app.slug}`}
         data-jarvis-label={app.name}
         data-jarvis-source="src/components/app-tile.tsx"

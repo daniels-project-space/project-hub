@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { PanelsTopLeft, Workflow } from "lucide-react";
 
 const stroke = {
   fill: "none",
@@ -9,6 +10,8 @@ const stroke = {
 };
 
 const ICONS: Record<string, ReactNode> = {
+  "youtube-automation-private": <Workflow aria-hidden="true" />,
+  "youtube-studio-workshop-private": <PanelsTopLeft aria-hidden="true" />,
   // Platform / agents
   "hyper-render-service": (
     <svg viewBox="0 0 24 24" {...stroke}>

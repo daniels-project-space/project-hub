@@ -12,6 +12,8 @@ export type AppEntry = {
   vercelUrl?: string;
   /** An interactive concept preview hosted within Project Hub. */
   previewUrl?: string;
+  /** Hub-hosted access information, not a launch URL for the application. */
+  accessInfoUrl?: string;
   /** Defaults to a new tab. Use the current tab for app-style workspaces. */
   openInNewTab?: boolean;
   githubUrl?: string;
@@ -216,12 +218,32 @@ export const APPS: AppEntry[] = [
   },
   {
     slug: "youtube-studio-ai",
-    name: "YouTube Studio AI",
+    name: "YouTube Studio AI (hosted legacy)",
     short: "YS",
-    description: "Modular AI YouTube video factory — block-based pipeline (Convex + Mastra + Trigger + R2 + Higgsfield).",
+    description: "Earlier hosted YouTube Studio, separate from the private Studio AI workshop and Automation workspaces.",
     status: "live",
     vercelUrl: "https://youtube-studio-ai.vercel.app",
     githubUrl: "https://github.com/daniels-project-space/youtube-studio-ai",
+    category: "creator",
+  },
+  {
+    slug: "youtube-automation-private",
+    name: "YouTube Automation (private)",
+    short: "YA",
+    description: "Private local automation workspace. Remote access is not yet verified.",
+    status: "wip",
+    accessInfoUrl: "/private-local-apps/automation",
+    openInNewTab: false,
+    category: "creator",
+  },
+  {
+    slug: "youtube-studio-workshop-private",
+    name: "YouTube Studio AI (private)",
+    short: "SW",
+    description: "Private local channel and pipeline design workshop. Remote access is not yet verified.",
+    status: "wip",
+    accessInfoUrl: "/private-local-apps/studio-workshop",
+    openInNewTab: false,
     category: "creator",
   },
   {

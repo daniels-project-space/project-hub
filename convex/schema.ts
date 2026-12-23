@@ -23,12 +23,13 @@ export default defineSchema({
     value: v.any(),
   }).index("by_key", ["key"]),
 
-  // Projects (placeholder list — eventually populated as apps migrate to Vercel).
+  // Project deployment links and Hub-hosted private-access information are distinct.
   projects: defineTable({
     slug: v.string(),
     name: v.string(),
     description: v.optional(v.string()),
     vercelUrl: v.optional(v.string()),
+    accessInfoUrl: v.optional(v.string()),
     githubUrl: v.optional(v.string()),
     status: v.string(), // "active" | "wip" | "archived"
   }).index("by_slug", ["slug"]),
