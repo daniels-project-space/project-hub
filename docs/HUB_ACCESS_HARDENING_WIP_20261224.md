@@ -81,3 +81,9 @@ with a status-only message or a generic failure message. Synthetic, network-
 isolated tests reproduce both HTTP failure and thrown-fetch leakage on the old
 code and verify redaction after the change. Coordinate any credential rotation
 with all consumers; this change has not been deployed.
+
+A second intentionally failing synthetic regression demonstrates that a
+concurrent itinerary edit is overwritten when the planner returns. A safe
+repair must atomically compare the complete itinerary state at commit and
+retain the paid result for later recovery on conflict; checking only the trip
+row would miss edits to child days/items. The fixture makes no provider call.

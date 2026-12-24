@@ -104,6 +104,26 @@ describe("travel provider action authorization", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves a concurrent itinerary edit made while the planner is running", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const vaultSession = createVaultSession(), c = convexTest(schema, modules);
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const fetch = vi.fn(async () => {
+      await c.mutation(api.trips.replaceItinerary, { tripId, vaultSession, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Concurrent edit" }] }] });
+      return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated plan" }] }] } }] });
+    });
+    vi.stubGlobal("fetch", fetch);
+    await c.action(api.travelActions.planTrip, { prompt: "Fixture", tripId, vaultSession }).catch(() => {});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const trip = await c.query(api.trips.getFull, { tripId, vaultSession });
+    expect(trip?.items.map((item) => item.title)).toContain("Concurrent edit");
+    await c.finishAllScheduledFunctions(() => vi.runAllTimers());
+  });
+
   it("saves an owner-authorized synthetic plan and schedules enrichment without storing the session", async () => {
     vi.useFakeTimers();
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
