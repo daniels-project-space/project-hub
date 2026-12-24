@@ -1,9 +1,13 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const credentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: credentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     return await ctx.db
       .query("widgets")
       .withIndex("by_position")
@@ -14,13 +18,15 @@ export const list = query({
 
 export const upsert = mutation({
   args: {
+    ...credentials,
     id: v.optional(v.id("widgets")),
     type: v.string(),
     position: v.number(),
     enabled: v.boolean(),
     config: v.any(),
   },
-  handler: async (ctx, { id, ...rest }) => {
+  handler: async (ctx, { id, vaultToken, vaultSession, ...rest }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     if (id) {
       await ctx.db.patch(id, rest);
       return id;
@@ -30,16 +36,18 @@ export const upsert = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("widgets") },
-  handler: async (ctx, { id }) => {
+  args: { ...credentials, id: v.id("widgets") },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(id);
   },
 });
 
 // Drag-reorder: ids in their new visual order → positions 0..n-1.
 export const reorder = mutation({
-  args: { ids: v.array(v.id("widgets")) },
-  handler: async (ctx, { ids }) => {
+  args: { ...credentials, ids: v.array(v.id("widgets")) },
+  handler: async (ctx, { ids, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     for (let i = 0; i < ids.length; i++) {
       await ctx.db.patch(ids[i], { position: i });
     }
@@ -48,8 +56,9 @@ export const reorder = mutation({
 
 // Eye-toggle: show/hide a single widget.
 export const setEnabled = mutation({
-  args: { id: v.id("widgets"), enabled: v.boolean() },
-  handler: async (ctx, { id, enabled }) => {
+  args: { ...credentials, id: v.id("widgets"), enabled: v.boolean() },
+  handler: async (ctx, { id, enabled, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.patch(id, { enabled });
     return id;
   },
@@ -80,8 +89,9 @@ export const FALLBACK_SIZE = { w: 2, h: 1 } as const;
 
 // Resize a single widget. Clamps w∈[1,4], h∈[1,2] and patches the row.
 export const setSize = mutation({
-  args: { id: v.id("widgets"), w: v.number(), h: v.number() },
-  handler: async (ctx, { id, w, h }) => {
+  args: { ...credentials, id: v.id("widgets"), w: v.number(), h: v.number() },
+  handler: async (ctx, { id, w, h, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const cw = Math.max(1, Math.min(4, Math.round(w)));
     const ch = Math.max(1, Math.min(2, Math.round(h)));
     await ctx.db.patch(id, { w: cw, h: ch });
@@ -99,8 +109,9 @@ const DEFAULT_WIDGETS: { type: string; position: number }[] = [
 ];
 
 export const seed = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: credentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, true);
     const existing = await ctx.db.query("widgets").collect();
     if (existing.length > 0) {
       return { seeded: 0, reason: "table not empty", existing: existing.length };
@@ -158,8 +169,9 @@ export const ALL_WIDGET_TYPES: string[] = [
 export const reconcile = mutation({
   // Optional `types` so the client can pass its live REGISTRY. When omitted
   // (e.g. a CLI backfill), falls back to the server-side ALL_WIDGET_TYPES.
-  args: { types: v.optional(v.array(v.string())) },
-  handler: async (ctx, { types }) => {
+  args: { ...credentials, types: v.optional(v.array(v.string())) },
+  handler: async (ctx, { types, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const wanted = types && types.length > 0 ? types : ALL_WIDGET_TYPES;
     const existing = await ctx.db.query("widgets").collect();
     const present = new Set(existing.map((w) => w.type));
@@ -192,8 +204,9 @@ export const reconcile = mutation({
 // a registry-driven, idempotent backfill. Kept so existing tooling/runbooks
 // keep working.
 export const seedMissing = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: credentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, true);
     const existing = await ctx.db.query("widgets").collect();
     const present = new Set(existing.map((w) => w.type));
     let nextPos = existing.reduce((m, w) => Math.max(m, w.position), -1) + 1;

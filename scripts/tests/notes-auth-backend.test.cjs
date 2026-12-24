@@ -20,7 +20,7 @@ async function freePort() {
   return port;
 }
 
-test('all note entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
+test('all note and widget entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notes-auth-'));
   const name = `hub-notes-${crypto.randomBytes(8).toString('hex')}`;
   const secret = crypto.randomBytes(32).toString('hex');
@@ -34,7 +34,7 @@ test('all note entry paths require a scoped credential on an isolated backend', 
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'widgets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -67,6 +67,20 @@ test('all note entry paths require a scoped credential on an isolated backend', 
     assert.equal((await client.query(anyApi.notes.list,{vaultSession}))[0].text,'Updated');
     await client.mutation(anyApi.notes.remove,{id,vaultSession});
     assert.deepEqual(await client.query(anyApi.notes.list,{vaultSession}),[]);
+    const widget = await client.mutation(anyApi.widgets.upsert,{type:'notes',position:0,enabled:true,config:{},vaultSession});
+    await assert.rejects(client.query(anyApi.widgets.list, {}), /Vault authentication required/);
+    for (const [fn,args] of [
+      [anyApi.widgets.upsert,{type:'x',position:1,enabled:true,config:{}}],
+      [anyApi.widgets.upsert,{id:widget,type:'x',position:1,enabled:false,config:{}}],
+      [anyApi.widgets.remove,{id:widget}], [anyApi.widgets.reorder,{ids:[widget]}],
+      [anyApi.widgets.setEnabled,{id:widget,enabled:false}], [anyApi.widgets.setSize,{id:widget,w:4,h:2}],
+      [anyApi.widgets.seed,{}], [anyApi.widgets.reconcile,{types:['x']}], [anyApi.widgets.seedMissing,{}],
+    ]) await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
+    assert.equal((await client.query(anyApi.widgets.list,{vaultSession}))[0].type,'notes');
+    await client.mutation(anyApi.widgets.setEnabled,{id:widget,enabled:false,vaultSession});
+    assert.equal((await client.query(anyApi.widgets.list,{vaultSession}))[0].enabled,false);
+    await client.mutation(anyApi.widgets.remove,{id:widget,vaultSession});
+    assert.deepEqual(await client.query(anyApi.widgets.list,{vaultSession}),[]);
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

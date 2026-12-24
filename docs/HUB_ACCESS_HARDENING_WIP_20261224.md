@@ -2,15 +2,16 @@
 
 This branch is not releaseable. The live Convex deployment has public notes,
 events, expenses, wealth, settings, widgets and travel functions without owner
-checks. The notes-only backend experiment adds vault authorization to all five
-notes entry paths, with isolated unit and disposable-backend tests. It does not
-yet protect the other data paths.
+checks. The backend experiment adds vault authorization to all five notes entry
+paths and all nine widget entry paths, with isolated unit and disposable-backend
+tests. It does not yet protect the other data paths.
 
-The existing notes widget and site search subscribe directly to Convex without
+The existing notes widget, dashboard and site search subscribe directly to Convex without
 credentials. They are intentionally not switched to a polling-only facade or
 given the HttpOnly vault session: doing either without a reviewed replacement
 would change live-update behavior or expose a general vault credential. The
-current TypeScript check therefore fails at those two callers. The legacy CRUD
+current TypeScript check therefore fails at direct-query callers, and direct
+mutations would also fail at runtime until migrated. The legacy CRUD
 tests use the owner session and pass; separate tests exercise anonymous denial. An authenticated
 real-time contract and its expiry, logout, reconnect, scoped worker, cost and
 cross-tab behavior still need to be designed, implemented and tested end to end.
