@@ -50,4 +50,32 @@ describe("hunt and alert authorization", () => {
     expect((await c.query(api.alerts.list, { vaultSession }))[0].threshold).toBe(2);
     await c.mutation(api.alerts.remove, { id: alert, vaultSession });
   });
+
+  it("does not log provider keys on failed search responses or thrown fetch errors", async () => {
+    const secret = "synthetic-provider-secret-never-log";
+    let throws = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith("https://serpapi.com/")) {
+        if (throws) throw new Error(`synthetic failure for ${url}`);
+        return new Response("failed", { status: 503 });
+      }
+      return Response.json({ choices: [{ message: { content: '{"found":false,"summary":"Fixture"}' } }] });
+    }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const c = convexTest(schema, modules);
+      const id = await c.run(async (ctx) => {
+        for (const [service, keyName] of [["serpapi", "SERPAPI_KEY"], ["openrouter", "OPENROUTER_API_KEY"]]) {
+          await ctx.db.insert("secrets", { service, keyName, value: secret, scopes: [], aliases: [], sourceFiles: [] });
+        }
+        return await ctx.db.insert("hunts", { query: "Fixture", active: true, createdAt: 1 });
+      });
+      await c.action(internal.huntActions.runHunt, { huntId: id });
+      throws = true;
+      await c.action(internal.huntActions.runHunt, { huntId: id });
+      expect(warn).toHaveBeenCalled();
+      expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain(secret);
+    } finally { warn.mockRestore(); }
+  });
 });

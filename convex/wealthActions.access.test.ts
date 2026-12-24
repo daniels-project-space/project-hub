@@ -8,6 +8,31 @@ const modules = import.meta.glob("./**/*.*s");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("wealth refresh authorization", () => {
+  it("does not log stock provider credentials on failed or thrown requests", async () => {
+    const secret = "synthetic-stock-secret-never-log";
+    let throws = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith("https://finnhub.io/")) {
+        if (throws) throw new Error(`synthetic failure for ${url}`);
+        return new Response("failed", { status: 503 });
+      }
+      return Response.json({});
+    }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const c = convexTest(schema, modules);
+      await c.run(async (ctx) => {
+        await ctx.db.insert("secrets", { service: "finnhub", keyName: "FINNHUB_API_KEY", value: secret, scopes: [], aliases: [], sourceFiles: [] });
+        await ctx.db.insert("assets", { category: "stocks", label: "Fixture", externalRef: "FIX", quantity: 1, source: "manual", currency: "GBP", lastValueGBP: 42 });
+      });
+      await c.action(internal.wealthActions.refreshPricesInternal, {});
+      throws = true;
+      await c.action(internal.wealthActions.refreshPricesInternal, {});
+      expect(warn).toHaveBeenCalled();
+      expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain(secret);
+    } finally { warn.mockRestore(); }
+  });
   it("rejects anonymous public refresh before contacting a provider", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     const fetch = vi.fn(() => { throw new Error("External requests forbidden in fixture"); });

@@ -80,12 +80,12 @@ async function safeJson(url: string, init?: RequestInit): Promise<any | null> {
   try {
     const res = await fetch(url, init);
     if (!res.ok) {
-      console.warn(`wealth: fetch ${url} -> ${res.status}`);
+      console.warn("wealth: provider request failed", { status: res.status });
       return null;
     }
     return await res.json();
-  } catch (e) {
-    console.warn(`wealth: fetch ${url} failed`, e);
+  } catch {
+    console.warn("wealth: provider request failed");
     return null;
   }
 }

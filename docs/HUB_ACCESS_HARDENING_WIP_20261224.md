@@ -71,3 +71,13 @@ second AI request after an ambiguous lost response. Durable request identity,
 receipt reconciliation and manual retry behavior remain unresolved; do not
 release or simply assume the first request was not accepted. The test uses
 mocked fetch and must run network-isolated. No actual provider call occurred.
+
+The live hunt and wealth request helpers log full URLs and caught errors on
+failure. Hunt search places its SerpAPI key in the URL; stock quote requests
+place a configured Finnhub key in the URL. Consequently either key could enter
+logs on failure. Configuration and actual log exposure have not been verified;
+no provider logs or real key values were inspected. The WIP replaces those logs
+with a status-only message or a generic failure message. Synthetic, network-
+isolated tests reproduce both HTTP failure and thrown-fetch leakage on the old
+code and verify redaction after the change. Coordinate any credential rotation
+with all consumers; this change has not been deployed.
