@@ -486,6 +486,12 @@ export const planTrip = action({
       .filter(Boolean)
       .join("\n");
 
+    // Capture the current trip and its children before sending a paid request.
+    // The result is retained before any attempt to replace those children.
+    const draftId = args.tripId
+      ? await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId: args.tripId })
+      : undefined;
+
     // A lost response can mean the provider accepted and billed the request.
     // Do not automatically send it again without a durable operation receipt.
     const itinerary = await callPlanner(apiKey, userPrompt);
@@ -530,7 +536,15 @@ export const planTrip = action({
       });
     }
 
-    await ctx.runMutation(api.trips.replaceItinerary, { tripId, days, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
+    if (draftId) {
+      await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, days });
+      const applied = await ctx.runMutation(api.trips.applyPlannerDraft, { draftId, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
+      if (!applied.applied) {
+        throw new Error("Trip changed during planning. The generated plan was saved for review; your edits were kept.");
+      }
+    } else {
+      await ctx.runMutation(api.trips.replaceItinerary, { tripId, days, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
+    }
 
     // Fire-and-forget: backfill real Google Places photos + website/maps links
     // onto the freshly-planned items. Scheduled (not awaited) so the plan returns

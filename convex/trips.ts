@@ -453,21 +453,19 @@ export const saveToCalendar = mutation({
  *  then insert the provided day/item structure. sortOrder is assigned from each
  *  item's array position. The wave-2a planner action calls this with the LLM's
  *  validated output. */
-export const replaceItinerary = mutation({
-  args: { ...hubCredentials,
-    tripId: v.id("trips"),
-    days: v.array(
-      v.object({
-        date: v.optional(v.string()),
-        dayIndex: v.number(),
-        summary: v.optional(v.string()),
-        weather: v.optional(v.any()),
-        items: v.array(bulkItemValidator),
-      }),
-    ),
-  },
-  handler: async (ctx, { tripId, days , vaultToken, vaultSession }): Promise<{ days: number; items: number }> => {
-    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+const plannedDaysValidator = v.array(
+  v.object({
+    date: v.optional(v.string()),
+    dayIndex: v.number(),
+    summary: v.optional(v.string()),
+    weather: v.optional(v.any()),
+    items: v.array(bulkItemValidator),
+  }),
+);
+
+type PlannedDays = Infer<typeof plannedDaysValidator>;
+
+async function writeItinerary(ctx: MutationCtx, tripId: Id<"trips">, days: PlannedDays): Promise<{ days: number; items: number }> {
     await deleteTripChildren(ctx, tripId);
 
     let itemCount = 0;
@@ -510,5 +508,76 @@ export const replaceItinerary = mutation({
       }
     }
     return { days: days.length, items: itemCount };
+}
+
+export const replaceItinerary = mutation({
+  args: { ...hubCredentials, tripId: v.id("trips"), days: plannedDaysValidator },
+  handler: async (ctx, { tripId, days, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    return await writeItinerary(ctx, tripId, days);
+  },
+});
+
+// Read the parent and children inside the committing transaction so concurrent
+// changes cause Convex to retry the comparison before any replacement.
+async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<string | null> {
+  const trip = await ctx.db.get(tripId);
+  if (!trip) return null;
+  const days = await ctx.db.query("tripDays").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
+  const items = await ctx.db.query("tripItems").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
+  days.sort((a, b) => a._id.localeCompare(b._id));
+  items.sort((a, b) => a._id.localeCompare(b._id));
+  return JSON.stringify({ trip, days, items });
+}
+
+export const beginPlannerDraft = internalMutation({
+  args: { tripId: v.id("trips") },
+  handler: async (ctx, { tripId }) => {
+    const baseSnapshot = await plannerSnapshot(ctx, tripId);
+    if (baseSnapshot === null) throw new Error("Trip not found");
+    return await ctx.db.insert("plannerDrafts", { tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
+  },
+});
+
+export const savePlannerDraft = internalMutation({
+  args: { draftId: v.id("plannerDrafts"), days: plannedDaysValidator },
+  handler: async (ctx, { draftId, days }) => {
+    const draft = await ctx.db.get(draftId);
+    if (!draft) throw new Error("Planner draft not found");
+    if (draft.state !== "pending") {
+      if (JSON.stringify(draft.days) === JSON.stringify(days)) return;
+      throw new Error("Planner draft already has a different result");
+    }
+    await ctx.db.patch(draftId, { days, state: "ready" });
+  },
+});
+
+export const applyPlannerDraft = mutation({
+  args: { ...hubCredentials, draftId: v.id("plannerDrafts") },
+  handler: async (ctx, { draftId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const draft = await ctx.db.get(draftId);
+    if (!draft) throw new Error("Planner draft not found");
+    if (draft.state === "applied") return { applied: true, tripId: draft.tripId };
+    if (draft.state === "conflict") return { applied: false, tripId: draft.tripId };
+    if (draft.state !== "ready" || !draft.days) throw new Error("Planner result is not ready");
+    if (await plannerSnapshot(ctx, draft.tripId) !== draft.baseSnapshot) {
+      await ctx.db.patch(draftId, { state: "conflict" });
+      return { applied: false, tripId: draft.tripId };
+    }
+    await writeItinerary(ctx, draft.tripId, draft.days as PlannedDays);
+    await ctx.db.patch(draftId, { state: "applied" });
+    return { applied: true, tripId: draft.tripId };
+  },
+});
+
+export const listPlannerDrafts = query({
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const drafts = await ctx.db.query("plannerDrafts").withIndex("by_trip", q => q.eq("tripId", tripId)).order("desc").take(50);
+    return drafts.map(({ _id, _creationTime, tripId: id, state, days, createdAt }) => ({
+      _id, _creationTime, tripId: id, state, days, createdAt,
+    }));
   },
 });

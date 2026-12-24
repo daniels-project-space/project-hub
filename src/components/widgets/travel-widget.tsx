@@ -667,6 +667,7 @@ export function TravelWidget() {
   const regenerateWithCategories = async () => {
     if (!selectedId || !selectedTrip || regenerating) return;
     setRegenerating(true);
+    setSaveMsg(null);
     try {
       await planTripAction({
         prompt:
@@ -680,8 +681,8 @@ export function TravelWidget() {
         startDate: selectedTrip.startDate || undefined,
         endDate: selectedTrip.endDate || undefined,
       });
-    } catch {
-      /* non-fatal — surfaced via the prompt row on manual replan */
+    } catch (error) {
+      setSaveMsg(error instanceof Error ? error.message : "Unable to regenerate the itinerary.");
     } finally {
       setRegenerating(false);
     }

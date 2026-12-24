@@ -35,6 +35,17 @@ test('data and wealth-action entry paths require a scoped credential on an isola
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
     for (const file of ['notes.ts', 'todos.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'jarvisContext.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'renderActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    // This adapter exists only in the disposable, network-isolated backend.
+    fs.writeFileSync(path.join(dir, 'convex/plannerFixture.ts'), `
+      import { action } from './_generated/server';
+      import { internal } from './_generated/api';
+      import { v } from 'convex/values';
+      export const make = action({ args: { tripId: v.id('trips') }, handler: async (ctx, { tripId }) => {
+        const draftId = await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId });
+        await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Generated' }] }] });
+        return draftId;
+      }});
+    `);
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -127,6 +138,20 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
     const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
+    for (let i = 0; i < 10; i++) {
+      const raceTrip = await client.mutation(anyApi.trips.create, { title: `Race ${i}`, vaultSession });
+      const draftId = await client.action(anyApi.plannerFixture.make, { tripId: raceTrip });
+      await assert.rejects(client.mutation(anyApi.trips.applyPlannerDraft, { draftId }), /Vault authentication required/);
+      await Promise.all([
+        client.mutation(anyApi.trips.applyPlannerDraft, { draftId, vaultSession }),
+        client.mutation(anyApi.trips.replaceItinerary, { tripId: raceTrip, vaultSession, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Owner edit' }] }] }),
+      ]);
+      const raceResult = await client.query(anyApi.trips.getFull, { tripId: raceTrip, vaultSession });
+      assert.deepEqual(raceResult.items.map(item => item.title), ['Owner edit']);
+      const drafts = await client.query(anyApi.trips.listPlannerDrafts, { tripId: raceTrip, vaultSession });
+      assert.ok(['applied', 'conflict'].includes(drafts[0].state));
+      assert.equal(drafts[0].days[0].items[0].title, 'Generated');
+    }
     const dayId = await client.mutation(anyApi.trips.addDay,{tripId:trip,dayIndex:0,vaultSession});
     const itemId = await client.mutation(anyApi.trips.addItem,{tripId:trip,dayId,kind:'place',title:'Fixture',vaultSession});
     const todoId = await client.mutation(anyApi.tripExtras.addTodo,{tripId:trip,text:'Fixture',vaultSession});

@@ -325,6 +325,16 @@ export default defineSchema({
     .index("by_active", ["active"])
     .index("by_createdAt", ["createdAt"]),
 
+  // Planner results are kept until explicitly applied or reconciled. This
+  // table is server-owned; public access goes through the guarded trips API.
+  plannerDrafts: defineTable({
+    tripId: v.id("trips"),
+    baseSnapshot: v.string(),
+    state: v.union(v.literal("pending"), v.literal("ready"), v.literal("applied"), v.literal("conflict")),
+    days: v.optional(v.any()),
+    createdAt: v.number(),
+  }).index("by_trip", ["tripId"]),
+
   // One day within a trip. `dayIndex` is the 0-based ordinal (sort key);
   // `date` is optional so undated/template days are valid. `weather` is the raw
   // Open-Meteo blob (json) cached at plan time.
