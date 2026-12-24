@@ -1,0 +1,21 @@
+# Project Hub access hardening — unfinished
+
+This branch is not releaseable. The live Convex deployment has public notes,
+events, expenses, wealth, settings, widgets and travel functions without owner
+checks. The notes-only backend experiment adds vault authorization to all five
+notes entry paths, with isolated unit and disposable-backend tests. It does not
+yet protect the other data paths.
+
+The existing notes widget and site search subscribe directly to Convex without
+credentials. They are intentionally not switched to a polling-only facade or
+given the HttpOnly vault session: doing either without a reviewed replacement
+would change live-update behavior or expose a general vault credential. The
+current TypeScript check therefore fails at those two callers, and legacy CRUD
+tests that omit credentials must be migrated alongside the callers. An authenticated
+real-time contract and its expiry, logout, reconnect, scoped worker, cost and
+cross-tab behavior still need to be designed, implemented and tested end to end.
+
+The live backend's project-update authorization candidate is also blocked by a
+reproduced stale-finalization deployment race. Do not deploy this branch,
+replace the live backend, pause the service, or remove the recovered source
+snapshot on the basis of these partial tests.

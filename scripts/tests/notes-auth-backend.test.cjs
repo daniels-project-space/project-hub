@@ -1,0 +1,74 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Disposable Node integration fixture. */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const net = require('node:net');
+const { spawn, spawnSync } = require('node:child_process');
+const { ConvexHttpClient } = require('convex/browser');
+const { anyApi } = require('convex/server');
+
+const root = path.resolve(__dirname, '../..');
+const backend = process.env.CONVEX_LOCAL_BACKEND || '/opt/youtube-automation/bin/convex-local-backend';
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+test('all note entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notes-auth-'));
+  const name = `hub-notes-${crypto.randomBytes(8).toString('hex')}`;
+  const secret = crypto.randomBytes(32).toString('hex');
+  const rootToken = crypto.randomBytes(32).toString('hex');
+  const sessionSecret = crypto.randomBytes(32).toString('hex');
+  let server;
+  const run = (command, args, env) => {
+    const result = spawnSync(command, args, { cwd: dir, env, encoding: 'utf8', timeout: 90000 });
+    if (result.status !== 0) throw new Error('Disposable backend setup failed');
+    return result.stdout.trim();
+  };
+  try {
+    fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
+    for (const file of ['notes.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
+    fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'));
+    const port = await freePort(); let site = await freePort(); while (site === port) site = await freePort();
+    const url = `http://127.0.0.1:${port}`;
+    server = spawn(backend, ['--interface', '127.0.0.1', '--port', String(port), '--site-proxy-port', String(site), '--instance-name', name, '--instance-secret', secret, '--disable-beacon', path.join(dir, 'db.sqlite')], { cwd: dir, stdio: 'ignore' });
+    for (let i=0; i<100; i++) {
+      if (server.exitCode !== null) throw new Error('Disposable backend exited');
+      try { await fetch(url + '/version'); break; } catch { if (i===99) throw new Error('Disposable backend did not start'); await new Promise(resolve => setTimeout(resolve,200)); }
+    }
+    const key = run(backend, ['keygen','admin-key','--instance-name',name,'--instance-secret',secret], process.env);
+    const env = { PATH: process.env.PATH, HOME: dir, CONVEX_SELF_HOSTED_URL:url, CONVEX_SELF_HOSTED_ADMIN_KEY:key, CI:'1' };
+    const cli = path.join(root, 'node_modules/.bin/convex');
+    run(cli, ['dev','--once','--typecheck','disable','--codegen','disable'], env);
+    run(cli, ['env','set','VAULT_ROOT_TOKEN',rootToken], env);
+    run(cli, ['env','set','PROJECT_HUB_VAULT_SESSION_SECRET',sessionSecret], env);
+    const client = new ConvexHttpClient(url);
+    const id = await client.mutation(anyApi.notes.add, { text:'Synthetic note', vaultToken:rootToken });
+    await assert.rejects(client.query(anyApi.notes.list, {}), /Vault authentication required/);
+    for (const [fn,args] of [[anyApi.notes.add,{text:'Injected'}],[anyApi.notes.update,{id,text:'Changed'}],[anyApi.notes.remove,{id}],[anyApi.notes.reorder,{ids:[id]}]]) {
+      await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
+    }
+    const payload = Buffer.from(JSON.stringify({expiresAt:Date.now()+60000})).toString('base64url');
+    const signature = crypto.createHmac('sha256',sessionSecret).update(payload).digest('base64url');
+    const vaultSession = `${payload}.${signature}`;
+    assert.equal((await client.query(anyApi.notes.list,{vaultSession}))[0].text,'Synthetic note');
+    await client.mutation(anyApi.notes.update,{id,text:'Updated',vaultSession});
+    await client.mutation(anyApi.notes.reorder,{ids:[id],vaultSession});
+    assert.equal((await client.query(anyApi.notes.list,{vaultSession}))[0].text,'Updated');
+    await client.mutation(anyApi.notes.remove,{id,vaultSession});
+    assert.deepEqual(await client.query(anyApi.notes.list,{vaultSession}),[]);
+  } finally {
+    if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
