@@ -66,11 +66,12 @@ clients have not been migrated; scheduled-job revocation behavior needs review.
 The rendering-service identity is unverified; no render service or worker was
 invoked or modified by this work.
 
-One travel action regression intentionally fails: the existing planner sends a
-second AI request after an ambiguous lost response. Durable request identity,
-receipt reconciliation and manual retry behavior remain unresolved; do not
-release or simply assume the first request was not accepted. The test uses
-mocked fetch and must run network-isolated. No actual provider call occurred.
+The planner no longer automatically repeats a request within the same invocation
+after an ambiguous response; the synthetic lost-response regression now passes.
+This reduces automatic recovery and is only an interim WIP safeguard. Durable
+request identity, receipt reconciliation and manual retry behavior remain
+unresolved; do not release or assume the first request was not accepted. The
+test uses mocked fetch and must run network-isolated. No actual provider call occurred.
 
 The live hunt and wealth request helpers log full URLs and caught errors on
 failure. Hunt search places its SerpAPI key in the URL; stock quote requests

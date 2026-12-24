@@ -486,21 +486,9 @@ export const planTrip = action({
       .filter(Boolean)
       .join("\n");
 
-    // One Claude call (forced tool-use). Retry ONCE on transient/malformed failure.
-    let itinerary: Itinerary;
-    try {
-      itinerary = await callPlanner(apiKey, userPrompt);
-    } catch (firstErr) {
-      try {
-        itinerary = await callPlanner(apiKey, userPrompt);
-      } catch (secondErr) {
-        throw new Error(
-          `Trip planning failed after retry: ${
-            secondErr instanceof Error ? secondErr.message : String(secondErr)
-          }`,
-        );
-      }
-    }
+    // A lost response can mean the provider accepted and billed the request.
+    // Do not automatically send it again without a durable operation receipt.
+    const itinerary = await callPlanner(apiKey, userPrompt);
 
     const days = toReplaceDays(itinerary);
     const destCity =
