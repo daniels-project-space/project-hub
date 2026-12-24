@@ -111,8 +111,8 @@ export const generateDaily = internalAction({
       if (!res.ok) return { ok: false, error: `openrouter ${res.status} (kept previous doc)` };
       const j = await res.json();
       text = j?.choices?.[0]?.message?.content ?? "";
-    } catch (e) {
-      return { ok: false, error: `openrouter fetch failed: ${String(e)} (kept previous doc)` };
+    } catch {
+      return { ok: false, error: "openrouter fetch failed (kept previous doc)" };
     }
 
     let parsed: any;
