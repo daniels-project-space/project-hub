@@ -20,8 +20,10 @@ import {
   internalQuery,
   mutation,
   query,
+  type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
@@ -338,6 +340,7 @@ async function usdToGbpRate(ctx: any): Promise<number> {
 
 export const addMarginPosition = mutation({
   args: {
+    ...hubCredentials,
     exchange: v.optional(v.string()), // default "Binance"
     market: v.string(), // isolated | cross | usdm | coinm
     symbol: v.string(),
@@ -352,6 +355,7 @@ export const addMarginPosition = mutation({
     ownerId: v.optional(v.string()),
   },
   handler: async (ctx, a) => {
+    await requireHubDataAccess(ctx, a, true);
     assertFinite("size", a.size);
     assertFinite("entryPrice", a.entryPrice);
     assertFinite("markPrice", a.markPrice);
@@ -394,6 +398,7 @@ export const addMarginPosition = mutation({
 
 export const updateMarginPosition = mutation({
   args: {
+    ...hubCredentials,
     id: v.id("marginPositions"),
     exchange: v.optional(v.string()),
     market: v.optional(v.string()),
@@ -409,6 +414,7 @@ export const updateMarginPosition = mutation({
     ownerId: v.optional(v.string()),
   },
   handler: async (ctx, a) => {
+    await requireHubDataAccess(ctx, a, true);
     const existing = await ctx.db.get(a.id);
     if (!existing) throw new Error("margin position not found");
     assertFinite("size", a.size);
@@ -457,8 +463,9 @@ export const updateMarginPosition = mutation({
 });
 
 export const removeMarginPosition = mutation({
-  args: { id: v.id("marginPositions"), ownerId: v.optional(v.string()) },
-  handler: async (ctx, { id }) => {
+  args: { ...hubCredentials, id: v.id("marginPositions"), ownerId: v.optional(v.string()) },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(id);
     // Refresh the live doc so the Binance tile's margin total + headline update now.
     await recomputeLiveDoc(ctx);
@@ -601,12 +608,14 @@ export const _recordSnapshot = internalMutation({
 // ─────────────────────────────────────────────────────────────────────────────
 export const backfillBinanceHistory = mutation({
   args: {
+    ...hubCredentials,
     entries: v.array(
       v.object({ ts: v.number(), binanceGbp: v.number() }),
     ),
     force: v.optional(v.boolean()),
   },
-  handler: async (ctx, { entries, force }) => {
+  handler: async (ctx, { entries, force, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const DAY = 86_400_000;
     const WINDOW = 18 * 60 * 60 * 1000; // 18h nearest-match tolerance
     const snaps = await ctx.db.query("netWorthSnapshots").collect();
@@ -1085,6 +1094,7 @@ export const getHistory = query({
 
 export const upsertAsset = mutation({
   args: {
+    ...hubCredentials,
     id: v.optional(v.id("assets")),
     category: v.union(
       v.literal("crypto"),
@@ -1104,6 +1114,7 @@ export const upsertAsset = mutation({
     ownerId: v.optional(v.string()),
   },
   handler: async (ctx, a) => {
+    await requireHubDataAccess(ctx, a, true);
     assertFinite("quantity", a.quantity);
     assertFinite("balanceNative", a.balanceNative);
     assertFinite("lastValueGBP", a.lastValueGBP);
@@ -1139,15 +1150,24 @@ export const upsertAsset = mutation({
   },
 });
 
+async function removeAssetRow(ctx: MutationCtx, id: Id<"assets">) {
+  await ctx.db.delete(id);
+  await recomputeLiveDoc(ctx);
+  return id;
+}
+
 export const removeAsset = mutation({
-  args: { id: v.id("assets"), ownerId: v.optional(v.string()) },
-  handler: async (ctx, { id }) => {
-    await ctx.db.delete(id);
-    // Refresh the live doc so the PREFERRED headline + tiles drop the removed
-    // asset's value immediately (not just getWealth's fresh total).
-    await recomputeLiveDoc(ctx);
-    return id;
+  args: { ...hubCredentials, id: v.id("assets"), ownerId: v.optional(v.string()) },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    return await removeAssetRow(ctx, id);
   },
+});
+
+// Scheduled refresh is already an internal operation and never carries an owner credential.
+export const _removeAssetForRefresh = internalMutation({
+  args: { id: v.id("assets") },
+  handler: async (ctx, { id }) => await removeAssetRow(ctx, id),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1160,12 +1180,14 @@ export const removeAsset = mutation({
 // ─────────────────────────────────────────────────────────────────────────────
 export const setManualAssetValue = mutation({
   args: {
+    ...hubCredentials,
     label: v.string(),
     valueGBP: v.number(),
     category: v.optional(v.string()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { label, valueGBP, category }) => {
+  handler: async (ctx, { label, valueGBP, category, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("valueGBP", valueGBP);
     const rows = await ctx.db.query("assets").collect();
     const match = rows.find(
@@ -1201,10 +1223,12 @@ export const setManualAssetValue = mutation({
 // ─────────────────────────────────────────────────────────────────────────────
 export const seedBinanceSpot = mutation({
   args: {
+    ...hubCredentials,
     startingValueGBP: v.optional(v.number()), // default 364 (last-known spot)
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { startingValueGBP, ownerId }) => {
+  handler: async (ctx, { startingValueGBP, ownerId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const start = startingValueGBP ?? 364;
     assertFinite("startingValueGBP", start);
     const cryptoRows = await ctx.db
@@ -1252,11 +1276,13 @@ export const seedBinanceSpot = mutation({
 // ─────────────────────────────────────────────────────────────────────────────
 export const setCashValue = mutation({
   args: {
+    ...hubCredentials,
     valueGBP: v.number(),
     label: v.optional(v.string()), // default "Cash"
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { valueGBP, label, ownerId }) => {
+  handler: async (ctx, { valueGBP, label, ownerId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("valueGBP", valueGBP);
     const desiredLabel = label ?? "Cash";
     const cashRows = await ctx.db
@@ -1300,12 +1326,14 @@ export const setCashValue = mutation({
 
 export const importSnapshot = mutation({
   args: {
+    ...hubCredentials,
     ts: v.number(),
     totalGBP: v.number(),
     byCategory: v.optional(v.any()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { ts, totalGBP, byCategory, ownerId }) => {
+  handler: async (ctx, { ts, totalGBP, byCategory, ownerId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("ts", ts);
     assertFinite("totalGBP", totalGBP);
     return await ctx.db.insert("netWorthSnapshots", {
@@ -1319,6 +1347,7 @@ export const importSnapshot = mutation({
 
 export const importSnapshots = mutation({
   args: {
+    ...hubCredentials,
     rows: v.array(
       v.object({
         ts: v.number(),
@@ -1328,7 +1357,8 @@ export const importSnapshots = mutation({
     ),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { rows, ownerId }) => {
+  handler: async (ctx, { rows, ownerId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const ids = [];
     for (const r of rows) {
       assertFinite("ts", r.ts);
@@ -1700,8 +1730,9 @@ export const getSavingsCheckin = query({
  * Revolut savings on the 5th; it REPLACES the accrued estimate wholesale.
  */
 export const checkinSavings = mutation({
-  args: { valueGBP: v.number() },
-  handler: async (ctx, { valueGBP }) => {
+  args: { ...hubCredentials, valueGBP: v.number() },
+  handler: async (ctx, { valueGBP, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("valueGBP", valueGBP);
     const monthKey = new Date().toISOString().slice(0, 7);
     const existing = await findSavingsAsset(ctx);

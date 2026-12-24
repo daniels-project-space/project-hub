@@ -25,13 +25,13 @@ describe("wealth.getWealth aggregation", () => {
 
   it("totalGBP = sum of lastValueGBP; byCategory groups + per-cat totals", async () => {
     const c = t();
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "crypto", label: "BTC", lastValueGBP: 1000,
     });
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "crypto", label: "ETH", lastValueGBP: 500,
     });
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "cash", label: "GBP cash", lastValueGBP: 250,
     });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
@@ -44,8 +44,8 @@ describe("wealth.getWealth aggregation", () => {
 
   it("assets with no lastValueGBP count as 0 (null surfaced, not NaN)", async () => {
     const c = t();
-    await c.mutation(api.wealth.upsertAsset, { category: "gold", label: "unpriced" });
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "gold", label: "unpriced" });
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "gold", label: "priced", lastValueGBP: 300,
     });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
@@ -69,7 +69,7 @@ describe("wealth.getWealth aggregation", () => {
       newValueGBP: 200, pricedAt: 9000,
     });
     // an unpriced asset must NOT drag oldestPricedAt
-    await c.mutation(api.wealth.upsertAsset, { category: "gold", label: "noprice" });
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "gold", label: "noprice" });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.oldestPricedAt).toBe(1000);
     expect(w.totalGBP).toBe(300);
@@ -79,10 +79,10 @@ describe("wealth.getWealth aggregation", () => {
 describe("manual upsertAsset / removeAsset", () => {
   it("insert then patch by id (no duplicate row)", async () => {
     const c = t();
-    const id = await c.mutation(api.wealth.upsertAsset, {
+    const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "property", label: "Flat", lastValueGBP: 200000,
     });
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       id, category: "property", label: "Flat", lastValueGBP: 210000,
     });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
@@ -92,7 +92,7 @@ describe("manual upsertAsset / removeAsset", () => {
 
   it("defaults currency to GBP; source is 'manual'", async () => {
     const c = t();
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "cash", label: "wallet", lastValueGBP: 40,
     });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
@@ -103,10 +103,10 @@ describe("manual upsertAsset / removeAsset", () => {
 
   it("removeAsset deletes; getWealth reflects removal", async () => {
     const c = t();
-    const id = await c.mutation(api.wealth.upsertAsset, {
+    const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "stocks", label: "AAPL", lastValueGBP: 999,
     });
-    await c.mutation(api.wealth.removeAsset, { id });
+    await c.mutation(api.wealth.removeAsset, { vaultToken: ROOT_TOKEN, id });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.assetCount).toBe(0);
     expect(w.totalGBP).toBe(0);
@@ -114,7 +114,7 @@ describe("manual upsertAsset / removeAsset", () => {
 
   it("EDGE: huge 1e15 value aggregates without overflow corruption", async () => {
     const c = t();
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "inventory", label: "whale", lastValueGBP: 1e15,
     });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
@@ -123,8 +123,8 @@ describe("manual upsertAsset / removeAsset", () => {
 
   it("EDGE: negative value (debt-like) is summed, not clamped", async () => {
     const c = t();
-    await c.mutation(api.wealth.upsertAsset, { category: "cash", label: "pos", lastValueGBP: 100 });
-    await c.mutation(api.wealth.upsertAsset, { category: "cash", label: "neg", lastValueGBP: -30 });
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "pos", lastValueGBP: 100 });
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "neg", lastValueGBP: -30 });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.totalGBP).toBe(70);
   });
@@ -185,7 +185,7 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
   it("auto upsert keys on (category,label,source=auto): no dup, manual sibling untouched", async () => {
     const c = t();
     // manual BTC and auto BTC must coexist as separate rows.
-    await c.mutation(api.wealth.upsertAsset, {
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "crypto", label: "BTC", lastValueGBP: 10,
     });
     await c.mutation(internal.wealth._upsertAutoAsset, {

@@ -111,6 +111,20 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       await assert.rejects(client.query(fn, {}), /Vault authentication required/);
     }
     assert.equal((await client.query(anyApi.wealth.getWealth, {vaultSession})).totalGBP,0);
+    const asset = await client.mutation(anyApi.wealth.upsertAsset, {category:'property',label:'Fixture',lastValueGBP:42,vaultSession});
+    const margin = await client.mutation(anyApi.wealth.addMarginPosition, {market:'cross',symbol:'TEST',side:'long',vaultSession});
+    for (const [fn,args] of [
+      [anyApi.wealth.addMarginPosition,{market:'cross',symbol:'TEST',side:'long'}],
+      [anyApi.wealth.updateMarginPosition,{id:margin,size:2}], [anyApi.wealth.removeMarginPosition,{id:margin}],
+      [anyApi.wealth.backfillBinanceHistory,{entries:[]}], [anyApi.wealth.upsertAsset,{category:'property',label:'Injected'}],
+      [anyApi.wealth.removeAsset,{id:asset}], [anyApi.wealth.setManualAssetValue,{label:'Fixture',valueGBP:1}],
+      [anyApi.wealth.seedBinanceSpot,{}], [anyApi.wealth.setCashValue,{valueGBP:1}],
+      [anyApi.wealth.importSnapshot,{ts:1,totalGBP:1}], [anyApi.wealth.importSnapshots,{rows:[]}],
+      [anyApi.wealth.checkinSavings,{valueGBP:1}],
+    ]) await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
+    assert.equal((await client.query(anyApi.wealth.getWealth, {vaultSession})).totalGBP,42);
+    await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
+    await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

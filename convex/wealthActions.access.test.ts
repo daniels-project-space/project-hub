@@ -74,4 +74,32 @@ describe("wealth refresh authorization", () => {
       expect(warn.mock.calls.flat().join(" ")).not.toContain("Vault authentication required");
     } finally { warn.mockRestore(); }
   });
+
+  it("keeps internal stale-asset cleanup working during a synthetic refresh", async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/v3/brokerage/portfolios")) return Response.json({ portfolios: [{ uuid: "fixture" }] });
+      if (url.endsWith("/api/v3/brokerage/portfolios/fixture")) return Response.json({ breakdown: { spot_positions: [
+        { asset: "BTC", total_balance_crypto: 1, is_cash: false }, { asset: "USDC", total_balance_crypto: 2, is_cash: true },
+      ] } });
+      if (url.startsWith("https://api.coingecko.com/api/v3/simple/price")) return Response.json({ bitcoin: { gbp: 10 }, "usd-coin": { gbp: 1 } });
+      throw new Error("Unexpected external request in fixture");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules);
+    const ids = await c.run(async (ctx) => {
+      for (const [keyName, value] of [["COINBASE_API_KEY", "fixture"], ["COINBASE_API_SECRET", Buffer.alloc(32, 7).toString("base64")]]) {
+        await ctx.db.insert("secrets", { service: "coinbase", keyName, value, scopes: [], aliases: [], sourceFiles: [] });
+      }
+      return {
+        stale: await ctx.db.insert("assets", { category: "crypto", label: "USDC (Coinbase)", source: "auto", currency: "USDC", lastValueGBP: 1 }),
+        lump: await ctx.db.insert("assets", { category: "crypto", label: "Coinbase", source: "manual", currency: "GBP", lastValueGBP: 10 }),
+      };
+    });
+    expect((await c.action(internal.wealthActions.refreshCryptoInternal, {})).updated).toBe(2);
+    expect(await c.run(async (ctx) => ctx.db.get(ids.stale))).toBeNull();
+    expect(await c.run(async (ctx) => ctx.db.get(ids.lump))).toBeNull();
+    const rows = await c.run(async (ctx) => ctx.db.query("assets").collect());
+    expect(rows.map((row) => row.label).sort()).toEqual(["BTC (Coinbase)", "USDC (Coinbase)"]);
+  });
 });

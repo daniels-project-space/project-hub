@@ -24,7 +24,7 @@
 
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import * as crypto from "crypto";
 
 const GBP = "GBP";
@@ -406,7 +406,7 @@ export const refreshCryptoInternal = internalAction({
         (a) => a.category === "crypto" && a.source === "auto" && a.label === label,
       );
       if (staleCrypto) {
-        await ctx.runMutation(api.wealth.removeAsset, { id: staleCrypto._id });
+        await ctx.runMutation(internal.wealth._removeAssetForRefresh, { id: staleCrypto._id });
       }
     }
 
@@ -425,7 +425,7 @@ export const refreshCryptoInternal = internalAction({
           (a.label ?? "").trim().toLowerCase() === "coinbase",
       );
       if (lump) {
-        await ctx.runMutation(api.wealth.removeAsset, { id: lump._id });
+        await ctx.runMutation(internal.wealth._removeAssetForRefresh, { id: lump._id });
         errors.push(
           `retired manual "Coinbase" lump (£${Math.round(lump.lastValueGBP ?? 0)}) — replaced by live per-symbol balances`,
         );
