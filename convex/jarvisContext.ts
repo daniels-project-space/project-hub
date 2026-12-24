@@ -1,6 +1,6 @@
 import { query } from "./_generated/server";
 import { v } from "convex/values";
-import { requireVaultRead } from "./vaultAuth";
+import { requireExplicitJarvisContextRead } from "./vaultAuth";
 
 // A deliberately small cross-app read model for JARVIS. The previous caller
 // fetched every todo/event and ran the full wealth aggregation on every chat
@@ -10,7 +10,7 @@ import { requireVaultRead } from "./vaultAuth";
 export const snapshot = query({
   args: { vaultToken: v.optional(v.string()) },
   handler: async (ctx, { vaultToken }) => {
-    await requireVaultRead(ctx, { vaultToken }, "jarvis-context");
+    await requireExplicitJarvisContextRead(ctx, { vaultToken });
     const now = Date.now();
     const [todos, events, liveWealth] = await Promise.all([
       ctx.db

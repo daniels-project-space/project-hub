@@ -37,6 +37,9 @@ scopes are needed and provision only authorized clients before release.
 The existing to-do guard now uses this same capability in the WIP; the current
 owner-only server route continues to use its owner session. Generic vault clients
 that previously used the old to-do scope need explicit migration.
+The Jarvis context snapshot separately requires an explicit `jarvis-context`
+scope in the WIP; wildcard-only vault clients no longer inherit that read.
+Review and migrate actual callers before release.
 
 The wealth prototype protects all eight public financial-data reads, twelve
 manual/import mutation paths, and all six public refresh/poll/FX actions

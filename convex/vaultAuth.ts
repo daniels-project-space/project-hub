@@ -296,6 +296,14 @@ export async function requireExplicitHubDataCapability(
   throw new Error("Vault authentication required");
 }
 
+export async function requireExplicitJarvisContextRead(ctx: any, credentials: VaultCredentials): Promise<void> {
+  if (constantTimeEqual(credentials.vaultToken, process.env.VAULT_ROOT_TOKEN)) return;
+  const client = await findClient(ctx, credentials.vaultToken);
+  if (client?.active && !isPrivateCreationAssetV2ClientRecord(client) &&
+      client.services.includes("jarvis-context")) return;
+  throw new Error("Vault authentication required");
+}
+
 /** Provider actions require an explicit capability separate from Hub data. */
 async function requireExplicitTravelActionCapability(ctx: any, credentials: VaultCredentials): Promise<void> {
   if (constantTimeEqual(credentials.vaultToken, process.env.VAULT_ROOT_TOKEN)) return;

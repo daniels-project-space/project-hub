@@ -7,6 +7,7 @@ const modules = import.meta.glob("./**/*.*s");
 const ROOT_TOKEN = "r".repeat(40);
 const JARVIS_TOKEN = "j".repeat(40);
 const OTHER_TOKEN = "o".repeat(40);
+const WILDCARD_TOKEN = "w".repeat(40);
 
 function t() {
   vi.stubEnv("VAULT_ENFORCE_AUTH", "true");
@@ -41,6 +42,12 @@ describe("JARVIS cross-app context", () => {
       token: OTHER_TOKEN,
       services: ["openai"],
     });
+    await c.mutation(api.vaultAuth.upsertClient, {
+      rootToken: ROOT_TOKEN,
+      name: "wildcard-fixture",
+      token: WILDCARD_TOKEN,
+      services: ["*"],
+    });
     await c.mutation(api.todos.add, { vaultToken: ROOT_TOKEN, text: "private work item" });
 
     const snapshot = await c.query(api.jarvisContext.snapshot, {
@@ -53,5 +60,6 @@ describe("JARVIS cross-app context", () => {
     await expect(
       c.query(api.jarvisContext.snapshot, { vaultToken: OTHER_TOKEN }),
     ).rejects.toThrow("Vault authentication required");
+    await expect(c.query(api.jarvisContext.snapshot, { vaultToken: WILDCARD_TOKEN })).rejects.toThrow("Vault authentication required");
   });
 });
