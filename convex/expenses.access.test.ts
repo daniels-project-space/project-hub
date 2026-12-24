@@ -33,7 +33,7 @@ describe("private expense authorization", () => {
     const reader = "r".repeat(40), writer = "w".repeat(40), revoked = "v".repeat(40);
     await c.run(async (ctx) => {
       for (const [name, token, canWrite, active] of [["reader", reader, false, true], ["writer", writer, true, true], ["revoked", revoked, true, false]] as const) {
-        await ctx.db.insert("vaultClients", { name, token, services: ["project-hub"], canWrite, active, createdAt: 1, updatedAt: 1 });
+        await ctx.db.insert("vaultClients", { name, token, services: ["project-hub-data"], canWrite, active, createdAt: 1, updatedAt: 1 });
       }
     });
     expect((await c.query(api.expenses.list, { vaultToken: reader })).length).toBe(1);

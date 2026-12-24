@@ -21,3 +21,10 @@ The live backend's project-update authorization candidate is also blocked by a
 reproduced stale-finalization deployment race. Do not deploy this branch,
 replace the live backend, pause the service, or remove the recovered source
 snapshot on the basis of these partial tests.
+
+The experimental guard requires an explicit `project-hub-data` service
+capability (and write permission for mutations); a generic `project-hub` or
+wildcard-only vault client is denied. Root administration and owner sessions
+remain separate. Existing client grants have not been independently reviewed
+and legitimate workers have not been migrated. Review whether finer domain
+scopes are needed and provision only authorized clients before release.

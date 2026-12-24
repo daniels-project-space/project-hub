@@ -45,7 +45,7 @@ describe("private notes authorization", () => {
     const tokens = { reader: "r".repeat(40), writer: "w".repeat(40), revoked: "v".repeat(40), wrong: "x".repeat(40) };
     await c.run(async (ctx) => {
       for (const [name, token] of Object.entries(tokens)) {
-        await ctx.db.insert("vaultClients", { name, token, services: [name === "wrong" ? "other" : "project-hub"],
+        await ctx.db.insert("vaultClients", { name, token, services: [name === "wrong" ? "other" : "project-hub-data"],
           canWrite: name !== "reader", active: name !== "revoked", createdAt: 1, updatedAt: 1 });
       }
     });
@@ -60,5 +60,20 @@ describe("private notes authorization", () => {
       .rejects.toThrow("exactly one");
     const id = await c.mutation(api.notes.add, { text: "Scoped writer", vaultToken: tokens.writer });
     expect((await c.query(api.notes.list, { vaultToken: tokens.reader }))[0]._id).toBe(id);
+  });
+
+  it("does not grant Hub data access from generic or wildcard vault scopes", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const c = convexTest(schema, modules);
+    const generic = "g".repeat(40), wildcard = "z".repeat(40);
+    await c.run(async (ctx) => {
+      for (const [name, token, services] of [["generic", generic, ["project-hub"]], ["wildcard", wildcard, ["*"]]] as const) {
+        await ctx.db.insert("vaultClients", { name, token, services: [...services], canWrite: true, active: true, createdAt: 1, updatedAt: 1 });
+      }
+    });
+    for (const vaultToken of [generic, wildcard]) {
+      await expect(c.query(api.notes.list, { vaultToken })).rejects.toThrow("Vault authentication required");
+      await expect(c.mutation(api.notes.add, { text: "Denied", vaultToken })).rejects.toThrow("Vault authentication required");
+    }
   });
 });
