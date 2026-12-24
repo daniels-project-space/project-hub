@@ -532,11 +532,20 @@ async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<stri
 }
 
 export const beginPlannerDraft = internalMutation({
-  args: { tripId: v.optional(v.id("trips")) },
-  handler: async (ctx, { tripId }) => {
+  args: { operationId: v.string(), requestFingerprint: v.string(), tripId: v.optional(v.id("trips")) },
+  handler: async (ctx, { operationId, requestFingerprint, tripId }) => {
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(operationId) || !/^[a-f0-9]{64}$/.test(requestFingerprint)) throw new Error("Invalid planner operation identity");
+    const previous = await ctx.db.query("plannerDrafts").withIndex("by_operation_id", q => q.eq("operationId", operationId)).unique();
+    if (previous) {
+      if (previous.requestFingerprint !== requestFingerprint || (previous.kind === "existing" ? previous.tripId !== tripId : !!tripId)) {
+        throw new Error("Planner operation ID already belongs to a different request");
+      }
+      return { draftId: previous._id, state: previous.state, tripId: previous.tripId, claimed: false };
+    }
     const baseSnapshot = tripId ? await plannerSnapshot(ctx, tripId) : undefined;
     if (baseSnapshot === null) throw new Error("Trip not found");
-    return await ctx.db.insert("plannerDrafts", { kind: tripId ? "existing" : "new", tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
+    const draftId = await ctx.db.insert("plannerDrafts", { operationId, requestFingerprint, kind: tripId ? "existing" : "new", tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
+    return { draftId, state: "pending" as const, tripId, claimed: true };
   },
 });
 
@@ -594,8 +603,8 @@ export const listPlannerDrafts = query({
   handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     const drafts = await ctx.db.query("plannerDrafts").withIndex("by_trip", q => q.eq("tripId", tripId)).order("desc").take(50);
-    return drafts.map(({ _id, _creationTime, tripId: id, state, days, createdAt }) => ({
-      _id, _creationTime, tripId: id, state, days, createdAt,
+    return drafts.map(({ _id, _creationTime, operationId, tripId: id, state, days, createdAt }) => ({
+      _id, _creationTime, operationId, tripId: id, state, days, createdAt,
     }));
   },
 });
@@ -607,8 +616,20 @@ export const listNewPlannerDrafts = query({
     const drafts = await Promise.all((["pending", "ready", "applied"] as const).map(state =>
       ctx.db.query("plannerDrafts").withIndex("by_kind_state", q => q.eq("kind", "new").eq("state", state)).order("desc").take(50),
     ));
-    return drafts.flat().sort((a, b) => b._creationTime - a._creationTime).slice(0, 50).map(({ _id, _creationTime, tripId, state, days, newTrip, createdAt }) => ({
-      _id, _creationTime, tripId, state, days, newTrip, createdAt,
+    return drafts.flat().sort((a, b) => b._creationTime - a._creationTime).slice(0, 50).map(({ _id, _creationTime, operationId, tripId, state, days, newTrip, createdAt }) => ({
+      _id, _creationTime, operationId, tripId, state, days, newTrip, createdAt,
     }));
+  },
+});
+
+export const getPlannerDraftByOperation = query({
+  args: { ...hubCredentials, operationId: v.string() },
+  handler: async (ctx, { operationId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(operationId)) throw new Error("Invalid planner operation identity");
+    const draft = await ctx.db.query("plannerDrafts").withIndex("by_operation_id", q => q.eq("operationId", operationId)).unique();
+    if (!draft) return null;
+    const { _id, _creationTime, kind, tripId, state, days, newTrip, createdAt } = draft;
+    return { _id, _creationTime, operationId, kind, tripId, state, days, newTrip, createdAt };
   },
 });

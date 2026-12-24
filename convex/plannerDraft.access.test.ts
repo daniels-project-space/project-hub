@@ -12,7 +12,7 @@ describe("planner draft transaction", () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     const vaultSession = createVaultSession(), c = convexTest(schema, modules);
     const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
-    const draftId = await c.mutation(internal.trips.beginPlannerDraft, { tripId });
+    const draftId = (await c.mutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) })).draftId;
     const generated = [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }];
     await c.mutation(internal.trips.savePlannerDraft, { draftId, days: generated });
     await c.mutation(api.trips.replaceItinerary, { tripId, vaultSession, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Owner edit" }] }] });
@@ -30,7 +30,7 @@ describe("planner draft transaction", () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     const vaultSession = createVaultSession(), c = convexTest(schema, modules);
     const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
-    const draftId = await c.mutation(internal.trips.beginPlannerDraft, { tripId });
+    const draftId = (await c.mutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) })).draftId;
     const days = [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }];
     await c.mutation(internal.trips.savePlannerDraft, { draftId, days });
     await c.mutation(internal.trips.savePlannerDraft, { draftId, days });
@@ -47,7 +47,7 @@ describe("planner draft transaction", () => {
     const vaultSession = createVaultSession(), c = convexTest(schema, modules);
     for (const change of ["update", "delete"] as const) {
       const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
-      const draftId = await c.mutation(internal.trips.beginPlannerDraft, { tripId });
+      const draftId = (await c.mutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) })).draftId;
       await c.mutation(internal.trips.savePlannerDraft, { draftId, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }] });
       if (change === "update") await c.mutation(api.trips.update, { tripId, patch: { title: "Edited" }, vaultSession });
       else await c.mutation(api.trips.remove, { tripId, vaultSession });
@@ -59,7 +59,7 @@ describe("planner draft transaction", () => {
   it("creates a new trip and itinerary once, with authenticated recovery", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     const vaultSession = createVaultSession(), c = convexTest(schema, modules);
-    const draftId = await c.mutation(internal.trips.beginPlannerDraft, {});
+    const draftId = (await c.mutation(internal.trips.beginPlannerDraft, { operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) })).draftId;
     const days = [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }];
     const newTrip = { title: "New fixture", destCity: "Fixture" };
     await c.mutation(internal.trips.savePlannerDraft, { draftId, days, newTrip });
@@ -79,7 +79,7 @@ describe("planner draft transaction", () => {
   it("rolls back trip creation if itinerary validation fails", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     const vaultSession = createVaultSession(), c = convexTest(schema, modules);
-    const draftId = await c.mutation(internal.trips.beginPlannerDraft, {});
+    const draftId = (await c.mutation(internal.trips.beginPlannerDraft, { operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) })).draftId;
     await c.mutation(internal.trips.savePlannerDraft, { draftId, newTrip: { title: "Fixture" }, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Invalid", priceGbp: NaN }] }] });
     await expect(c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession })).rejects.toThrow("priceGbp");
     expect(await c.query(api.trips.list, { vaultSession })).toEqual([]);

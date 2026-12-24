@@ -68,9 +68,9 @@ invoked or modified by this work.
 
 The planner no longer automatically repeats a request within the same invocation
 after an ambiguous response; the synthetic lost-response regression now passes.
-This reduces automatic recovery and is only an interim WIP safeguard. Durable
-request identity, receipt reconciliation and manual retry behavior remain
-unresolved; do not release or assume the first request was not accepted. The
+This reduces automatic recovery and is only an interim WIP safeguard. Receipt
+reconciliation and manual retry behavior remain unresolved; do not release or
+assume the first request was not accepted. The
 test uses mocked fetch and must run network-isolated. No actual provider call occurred.
 
 The live hunt and wealth request helpers log full URLs and caught errors on
@@ -95,8 +95,21 @@ and its itinerary in one transaction. Duplicate applies resolve to one trip,
 and authorization expiry retains the plan for an authenticated recovery path.
 A disposable Convex backend passed ten duplicate-apply races.
 
-This remains incomplete and must not be deployed: retries have no durable request ID;
-a response lost before the result is stored remains uncertain; recovery
+The WIP now requires a client operation ID, atomically claims it with a
+fingerprint of the request and planner configuration, and rejects reuse for a
+different request. Repeating the same pending operation does not send another
+provider request; an applied operation returns its original trip. The browser
+prototype retains the ID in session storage until success, and a guarded indexed
+lookup exposes operation state for future recovery. Isolated tests cover lost
+responses, concurrent calls, altered inputs and replay. A disposable backend
+with no external networking also verified a single pending operation for two
+simultaneous attempts. No real provider was reached.
+
+This remains incomplete and must not be deployed: session storage does not
+survive all browser or device changes and the recovery interface is not built;
+a new operation ID can still represent a duplicate request. A pending attempt
+may be unsent, rejected, accepted or billed, and a response lost before the result
+is stored remains uncertain; recovery
 applies do not yet schedule normal enrichment; there is no UI for reviewing or
 applying a conflict; and draft retention, privacy, document
 size limits, and bounded lifecycle cleanup need design. The existing browser

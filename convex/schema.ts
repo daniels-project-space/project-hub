@@ -329,6 +329,8 @@ export default defineSchema({
   // Planner results are kept until explicitly applied or reconciled. This
   // table is server-owned; public access goes through the guarded trips API.
   plannerDrafts: defineTable({
+    operationId: v.string(),
+    requestFingerprint: v.string(),
     kind: v.union(v.literal("existing"), v.literal("new")),
     tripId: v.optional(v.id("trips")),
     baseSnapshot: v.optional(v.string()),
@@ -336,7 +338,7 @@ export default defineSchema({
     days: v.optional(v.any()),
     newTrip: v.optional(newTripValidator),
     createdAt: v.number(),
-  }).index("by_trip", ["tripId"]).index("by_kind_state", ["kind", "state"]),
+  }).index("by_trip", ["tripId"]).index("by_kind_state", ["kind", "state"]).index("by_operation_id", ["operationId"]),
 
   // One day within a trip. `dayIndex` is the 0-based ordinal (sort key);
   // `date` is optional so undated/template days are valid. `weather` is the raw

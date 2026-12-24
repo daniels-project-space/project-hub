@@ -60,6 +60,7 @@ import { FindMode } from "@/components/travel/find-mode";
 import { TripsOverview } from "@/components/travel/trips-overview";
 import { FlightChip } from "@/components/travel/flight-chip";
 import { PackingChecklist } from "@/components/travel/packing-checklist";
+import { clearPlannerOperation, getPlannerOperation } from "@/lib/travel/planner-operation";
 import {
   INTEREST_CATEGORIES,
   type CategoryIconName,
@@ -197,7 +198,9 @@ function PromptRow({
     setError(null);
     try {
       const budgetNum = budget.trim() ? Number(budget) : undefined;
+      const operationId = getPlannerOperation(window.sessionStorage, "new", () => crypto.randomUUID());
       const res = await planTrip({
+        operationId,
         prompt: p,
         budgetGbp:
           budgetNum != null && Number.isFinite(budgetNum) ? budgetNum : undefined,
@@ -207,6 +210,7 @@ function PromptRow({
         startDate: startDate || undefined,
         endDate: endDate || undefined,
       });
+      clearPlannerOperation(window.sessionStorage, "new", operationId);
       setPrompt("");
       setBudget("");
       setOrigin("");
@@ -669,7 +673,10 @@ export function TravelWidget() {
     setRegenerating(true);
     setSaveMsg(null);
     try {
+      const slot = `trip:${selectedId}`;
+      const operationId = getPlannerOperation(window.sessionStorage, slot, () => crypto.randomUUID());
       await planTripAction({
+        operationId,
         prompt:
           selectedTrip.destCity
             ? `Re-plan a trip to ${selectedTrip.destCity}.`
@@ -681,6 +688,7 @@ export function TravelWidget() {
         startDate: selectedTrip.startDate || undefined,
         endDate: selectedTrip.endDate || undefined,
       });
+      clearPlannerOperation(window.sessionStorage, slot, operationId);
     } catch (error) {
       setSaveMsg(error instanceof Error ? error.message : "Unable to regenerate the itinerary.");
     } finally {

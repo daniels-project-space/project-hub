@@ -430,6 +430,7 @@ function toReplaceDays(it: Itinerary) {
 
 export const planTrip = action({
   args: { ...hubCredentials,
+    operationId: v.string(),
     prompt: v.string(),
     budgetGbp: v.optional(v.number()),
     originCity: v.optional(v.string()),
@@ -488,7 +489,22 @@ export const planTrip = action({
 
     // Capture the current trip and its children before sending a paid request.
     // The result is retained before any attempt to replace those children.
-    const draftId = await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId: args.tripId });
+    const identity = JSON.stringify({
+      version: 1, model: PLANNER_MODEL, maxTokens: PLANNER_MAX_TOKENS,
+      system: PLANNER_SYSTEM, tool: EMIT_ITINERARY_TOOL, apiVersion: ANTHROPIC_VERSION,
+      prompt: args.prompt, budgetGbp: args.budgetGbp,
+      originCity: args.originCity, tripId: args.tripId, categories: args.categories,
+      startDate: args.startDate, endDate: args.endDate,
+    });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+    const requestFingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    const claim = await ctx.runMutation(internal.trips.beginPlannerDraft, { operationId: args.operationId, requestFingerprint, tripId: args.tripId });
+    if (!claim.claimed) {
+      if (claim.state === "applied" && claim.tripId) return { tripId: claim.tripId };
+      if (claim.state === "pending") throw new Error("This planner request is unresolved. Review it before starting another request.");
+      throw new Error("This planner request has a saved plan that needs review.");
+    }
+    const draftId = claim.draftId;
 
     // A lost response can mean the provider accepted and billed the request.
     // Do not automatically send it again without a durable operation receipt.

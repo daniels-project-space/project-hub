@@ -15,7 +15,7 @@ describe("travel provider action authorization", () => {
     const tripId = await c.run(async (ctx) => ctx.db.insert("trips", { title: "Fixture", createdAt: 1 }));
     const date = { checkIn: "2030-01-01", checkOut: "2030-01-02" };
     const calls = [
-      [api.travelActions.planTrip, { prompt: "Fixture" }], [api.travelActions.enrichTripPlaces, { tripId }],
+      [api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001" }], [api.travelActions.enrichTripPlaces, { tripId }],
       [api.travelActions.routeLeg, { fromLat: 0, fromLng: 0, toLat: 1, toLng: 1, mode: "car" }],
       [api.travelActions.ppHotels, { city: "Fixture", ...date }], [api.travelActions.apifyHotels, { site: "fixture", city: "Fixture", ...date }],
       [api.travelActions.ingestBookingEmail, { tripId, text: "Fixture" }], [api.travelActions.searchStays, { query: "Fixture", ...date }],
@@ -70,11 +70,11 @@ describe("travel provider action authorization", () => {
       }
     });
     for (const vaultToken of [reader, revoked, wildcard, dataWriter, travelReader, "invalid"]) {
-      await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken })).rejects.toThrow("Vault authentication required");
+      await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultToken })).rejects.toThrow("Vault authentication required");
     }
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: reader, vaultSession: createVaultSession() })).rejects.toThrow("exactly one");
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: travelWriter })).rejects.toThrow("Vault authentication required");
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: combinedWriter })).rejects.toThrow("ANTHROPIC_API_KEY is not configured");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultToken: reader, vaultSession: createVaultSession() })).rejects.toThrow("exactly one");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultToken: travelWriter })).rejects.toThrow("Vault authentication required");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultToken: combinedWriter })).rejects.toThrow("ANTHROPIC_API_KEY is not configured");
     expect(await c.action(api.renderActions.providerDealsLive, { providerKey: "fixture", provider: "Fixture", city: "Fixture", vaultToken: travelWriter })).toMatchObject({ available: false, reason: "render-service not configured" });
   });
 
@@ -88,7 +88,7 @@ describe("travel provider action authorization", () => {
       await ctx.db.insert("vaultClients", { name: "travel-only", token: vaultToken, services: ["project-hub-travel-actions"], canWrite: true, active: true, createdAt: 1, updatedAt: 1 });
       await ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] });
     });
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken })).rejects.toThrow("Vault authentication required");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultToken })).rejects.toThrow("Vault authentication required");
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -100,8 +100,55 @@ describe("travel provider action authorization", () => {
     vi.stubGlobal("fetch", fetch);
     const c = convexTest(schema, modules), vaultSession = createVaultSession();
     await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultSession })).rejects.toThrow();
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession })).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not resend an unresolved planner operation on a repeated invocation", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const fetch = vi.fn(async () => { throw new Error("Synthetic response lost"); });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const args = { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession };
+    await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("Synthetic response lost");
+    await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("unresolved");
+    await expect(c.action(api.travelActions.planTrip, { ...args, prompt: "Different request" })).rejects.toThrow("different request");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect(c.query(api.trips.getPlannerDraftByOperation, { operationId: args.operationId })).rejects.toThrow("Vault authentication required");
+    const draft = await c.query(api.trips.getPlannerDraftByOperation, { operationId: args.operationId, vaultSession });
+    expect(draft).toMatchObject({ operationId: args.operationId, state: "pending" });
+    expect(draft).not.toHaveProperty("requestFingerprint");
+  });
+
+  it("claims an operation once while a concurrent request is in flight", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    let started!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { started = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const fetch = vi.fn(async () => {
+      started();
+      await gate;
+      return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [] } }] });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const args = { prompt: "Fixture", operationId: "synthetic-operation-0002", vaultSession };
+    const first = c.action(api.travelActions.planTrip, args);
+    await entered;
+    await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("unresolved");
+    release();
+    const result = await first;
+    expect(await c.action(api.travelActions.planTrip, args)).toEqual(result);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await c.query(api.trips.list, { vaultSession })).toHaveLength(1);
+    await c.finishAllScheduledFunctions(() => vi.runAllTimers());
   });
 
   it("preserves a concurrent itinerary edit made while the planner is running", async () => {
@@ -117,7 +164,7 @@ describe("travel provider action authorization", () => {
       return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated plan" }] }] } }] });
     });
     vi.stubGlobal("fetch", fetch);
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", tripId, vaultSession })).rejects.toThrow("Trip changed during planning");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", tripId, vaultSession })).rejects.toThrow("Trip changed during planning");
     expect(fetch).toHaveBeenCalledTimes(1);
     const trip = await c.query(api.trips.getFull, { tripId, vaultSession });
     expect(trip?.items.map((item) => item.title)).toContain("Concurrent edit");
@@ -137,7 +184,7 @@ describe("travel provider action authorization", () => {
       vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "t".repeat(48));
       return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated plan" }] }] } }] });
     }));
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", tripId, vaultSession })).rejects.toThrow("Vault authentication required");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", tripId, vaultSession })).rejects.toThrow("Vault authentication required");
     const freshSession = createVaultSession();
     const drafts = await c.query(api.trips.listPlannerDrafts, { tripId, vaultSession: freshSession });
     expect(drafts).toMatchObject([{ state: "ready", days: [{ items: [{ title: "Generated plan" }] }] }]);
@@ -154,7 +201,7 @@ describe("travel provider action authorization", () => {
       vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "t".repeat(48));
       return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated plan" }] }] } }] });
     }));
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultSession })).rejects.toThrow("Vault authentication required");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession })).rejects.toThrow("Vault authentication required");
     const freshSession = createVaultSession();
     expect(await c.query(api.trips.list, { vaultSession: freshSession })).toEqual([]);
     expect(await c.run(async (ctx) => ctx.db.query("plannerDrafts").collect())).toHaveLength(1);
@@ -175,7 +222,8 @@ describe("travel provider action authorization", () => {
     vi.stubGlobal("fetch", fetch);
     const c = convexTest(schema, modules);
     await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
-    const { tripId } = await c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultSession });
+    const { tripId } = await c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession });
+    expect(await c.action(api.travelActions.planTrip, { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession })).toEqual({ tripId });
     const trip = await c.query(api.trips.getFull, { tripId, vaultSession });
     expect(trip?.trip.destCity).toBe("Fixture");
     expect(trip?.items).toHaveLength(1);
