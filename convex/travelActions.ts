@@ -726,9 +726,11 @@ export const routeLeg = action({
       const res = await fetch(`${GP_DIRECTIONS}?${params.toString()}`);
       const json: any = await res.json();
       if (json?.status !== "OK" || !Array.isArray(json.routes) || !json.routes[0]) {
+        const status = typeof json?.status === "string" && ["ZERO_RESULTS", "NOT_FOUND", "OVER_QUERY_LIMIT", "REQUEST_DENIED", "INVALID_REQUEST", "UNKNOWN_ERROR"].includes(json.status)
+          ? json.status : String(res.status);
         return {
           available: false,
-          reason: `No ${args.mode} route (${json?.status ?? res.status})`,
+          reason: `No ${args.mode} route (${status})`,
         };
       }
       const route = json.routes[0];
@@ -744,10 +746,10 @@ export const routeLeg = action({
         fareText: typeof route.fare?.text === "string" ? route.fare.text : undefined,
         polyline: route.overview_polyline?.points ?? "",
       };
-    } catch (e) {
+    } catch {
       return {
         available: false,
-        reason: `Directions error: ${e instanceof Error ? e.message : String(e)}`,
+        reason: "Directions are temporarily unavailable.",
       };
     }
   },
@@ -936,8 +938,8 @@ export const ppHotels = action({
         });
       }
       return { available: true, options };
-    } catch (e) {
-      return { available: false, reason: e instanceof Error ? e.message : String(e), options: [] };
+    } catch {
+      return { available: false, reason: "Hotel bridge is temporarily unavailable.", options: [] };
     }
   },
 });
@@ -1028,8 +1030,8 @@ export const apifyHotels = action({
         };
       });
       return { available: true, options };
-    } catch (e) {
-      return { available: false, reason: e instanceof Error ? e.message : String(e), options: [] };
+    } catch {
+      return { available: false, reason: "Hotel provider is temporarily unavailable.", options: [] };
     }
   },
 });
@@ -1127,8 +1129,8 @@ export const ingestBookingEmail = action({
         };
       }
       return { ok: false, kind: b?.kind ?? "other", reason: "no hotel/flight booking found in that email" };
-    } catch (e) {
-      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    } catch {
+      return { ok: false, reason: "Booking import could not be confirmed. Check the itinerary before retrying." };
     }
   },
 });
@@ -1952,14 +1954,14 @@ export const flightStatus = action({
       if (!res.ok) {
         return {
           available: false,
-          reason: `Flight lookup failed: ${res.status} ${res.statusText}`,
+          reason: `Flight lookup failed: ${res.status}`,
         };
       }
       json = await res.json();
-    } catch (e) {
+    } catch {
       return {
         available: false,
-        reason: `Flight lookup error: ${e instanceof Error ? e.message : String(e)}`,
+        reason: "Flight lookup is temporarily unavailable.",
       };
     }
 
