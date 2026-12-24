@@ -1182,7 +1182,7 @@ export const searchStays = action({
         const res = await fetch(`${SERPAPI_URL}?${params.toString()}`);
         const json: any = await res.json();
         if (json?.error) {
-          firstError = json.error;
+          firstError = "Hotel search provider returned an error";
           break;
         }
         const props: any[] = Array.isArray(json?.properties) ? json.properties : [];
@@ -1232,10 +1232,10 @@ export const searchStays = action({
         };
       });
       return { available: true, options, nextPageToken: nextToken };
-    } catch (e) {
+    } catch {
       return {
         available: false,
-        reason: `Hotel search error: ${e instanceof Error ? e.message : String(e)}`,
+        reason: "Hotel search request failed",
         options: [],
       };
     }
@@ -1325,8 +1325,8 @@ export const resolveStayByName = action({
         checkOut: args.checkOut,
         adults,
       });
-    } catch (e) {
-      return { available: false, reason: e instanceof Error ? e.message : String(e), amenities: [], images: [], offers: [] };
+    } catch {
+      return { available: false, reason: "Hotel lookup request failed", amenities: [], images: [], offers: [] };
     }
   },
 });
@@ -1381,7 +1381,7 @@ export const resolveStayOffers = action({
       const res = await fetch(`${SERPAPI_URL}?${params.toString()}`);
       const json: any = await res.json();
       if (json?.error)
-        return { available: false, reason: String(json.error), amenities: [], images: [], offers: [] };
+        return { available: false, reason: "Hotel offers provider returned an error", amenities: [], images: [], offers: [] };
       const amenities: string[] = Array.isArray(json?.amenities)
         ? json.amenities.filter((a: unknown) => typeof a === "string").slice(0, 10)
         : [];
@@ -1447,10 +1447,10 @@ export const resolveStayOffers = action({
         lng: finiteOrUndef(gps?.longitude),
         offers: offers.slice(0, 10),
       };
-    } catch (e) {
+    } catch {
       return {
         available: false,
-        reason: e instanceof Error ? e.message : String(e),
+        reason: "Hotel offers request failed",
         amenities: [],
         images: [],
         offers: [],
@@ -1621,13 +1621,13 @@ export const groundFares = action({
     try {
       const res = await fetch(`${SERPAPI_URL}?${params.toString()}`);
       const json: any = await res.json();
-      if (json?.error) return { available: false, reason: String(json.error), offers: [] };
+      if (json?.error) return { available: false, reason: "Ground fare provider returned an error", offers: [] };
       const ab = json?.answer_box;
       if (ab?.answer || ab?.snippet) evidence += `ANSWER: ${ab.answer ?? ab.snippet}\n`;
       organic = Array.isArray(json?.organic_results) ? json.organic_results.slice(0, 6) : [];
       for (const r of organic) evidence += `- ${r.title ?? ""}: ${r.snippet ?? ""} (${r.link ?? ""})\n`;
-    } catch (e) {
-      return { available: false, reason: String(e), offers: [] };
+    } catch {
+      return { available: false, reason: "Ground fare request failed", offers: [] };
     }
     if (!evidence.trim()) return { available: true, offers: [] };
 
@@ -1728,12 +1728,12 @@ export const providerDeals = action({
         const json: any = await res.json();
         if (json?.error) {
           if (attempt === 0 && /try again/i.test(String(json.error))) continue;
-          return { available: false, reason: String(json.error), deals: [] };
+          return { available: false, reason: "Deals provider returned an error", deals: [] };
         }
         organic = Array.isArray(json?.organic_results) ? json.organic_results.slice(0, 9) : [];
         break;
-      } catch (e) {
-        if (attempt === 1) return { available: false, reason: String(e), deals: [] };
+      } catch {
+        if (attempt === 1) return { available: false, reason: "Deals request failed", deals: [] };
       }
     }
     if (organic.length === 0) return { available: true, deals: [] };
@@ -1834,7 +1834,7 @@ export const searchFlights = action({
     try {
       const res = await fetch(`${SERPAPI_URL}?${params.toString()}`);
       const json: any = await res.json();
-      if (json?.error) return { available: false, reason: json.error, options: [] };
+      if (json?.error) return { available: false, reason: "Flight search provider returned an error", options: [] };
       const raw: any[] = [
         ...(Array.isArray(json?.best_flights) ? json.best_flights : []),
         ...(Array.isArray(json?.other_flights) ? json.other_flights : []),
@@ -1866,10 +1866,10 @@ export const searchFlights = action({
         };
       });
       return { available: true, options };
-    } catch (e) {
+    } catch {
       return {
         available: false,
-        reason: `Flight search error: ${e instanceof Error ? e.message : String(e)}`,
+        reason: "Flight search request failed",
         options: [],
       };
     }
