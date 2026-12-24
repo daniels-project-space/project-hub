@@ -34,7 +34,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'renderActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -163,6 +163,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       [anyApi.travelActions.providerDeals,{city:'Fixture',domain:'example.invalid',provider:'Fixture'}],
       [anyApi.travelActions.searchFlights,{origin:'AAA',destination:'BBB',outboundDate:'2030-01-01'}],
       [anyApi.travelActions.flightStatus,{flightNo:'XX1'}],
+      [anyApi.renderActions.providerDealsLive,{providerKey:'fixture',provider:'Fixture',city:'Fixture'}],
     ]) await assert.rejects(client.action(fn,args), /Vault authentication required/);
     await assert.rejects(client.action(anyApi.travelActions.planTrip,{prompt:'Fixture',vaultSession}), /ANTHROPIC_API_KEY is not configured/);
     const hunt = await client.mutation(anyApi.hunts.add,{query:'Fixture',vaultSession});

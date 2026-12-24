@@ -138,6 +138,8 @@ const BOT_WALL = /show us your human side|security verification|are you a robot|
 
 export const providerDealsLive = action({
   args: {
+    vaultToken: v.optional(v.string()),
+    vaultSession: v.optional(v.string()),
     providerKey: v.string(), // "trivago" | "lastminute" | "stayforlong" | ...
     provider: v.string(), // display name
     domain: v.optional(v.string()), // e.g. "lastminute.com" — entry-URL resolution
@@ -154,6 +156,7 @@ export const providerDealsLive = action({
     reason?: string;
     deals: { name: string; priceNight?: string; priceTotal?: string; priceGbpNight?: number; priceGbpTotal?: number; link?: string; image?: string; images?: string[]; note?: string }[];
   }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     // Vault first (consistent with every other secret here); Convex env vars are
     // accepted as a fallback so the endpoint can be configured from the Convex
     // dashboard without a vault mutation.

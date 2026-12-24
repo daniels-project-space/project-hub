@@ -26,6 +26,7 @@ describe("travel provider action authorization", () => {
       [api.travelActions.providerDeals, { city: "Fixture", domain: "example.invalid", provider: "Fixture" }],
       [api.travelActions.searchFlights, { origin: "AAA", destination: "BBB", outboundDate: "2030-01-01" }],
       [api.travelActions.flightStatus, { flightNo: "XX1" }],
+      [api.renderActions.providerDealsLive, { providerKey: "fixture", provider: "Fixture", city: "Fixture" }],
     ] as const;
     for (const [fn, args] of calls) await expect(c.action(fn as never, args as never)).rejects.toThrow("Vault authentication required");
     expect(fetch).not.toHaveBeenCalled();
@@ -56,6 +57,8 @@ describe("travel provider action authorization", () => {
 
   it("requires write capability for provider calls and rejects wildcard-only and revoked clients", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("RENDER_URL", "");
+    vi.stubEnv("RENDER_TOKEN", "");
     const rootToken = "q".repeat(40);
     vi.stubEnv("VAULT_ROOT_TOKEN", rootToken);
     vi.stubEnv("VAULT_ACCESS_TOKEN", rootToken);
@@ -72,6 +75,7 @@ describe("travel provider action authorization", () => {
     await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: reader, vaultSession: createVaultSession() })).rejects.toThrow("exactly one");
     await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: travelWriter })).rejects.toThrow("Vault authentication required");
     await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: combinedWriter })).rejects.toThrow("ANTHROPIC_API_KEY is not configured");
+    expect(await c.action(api.renderActions.providerDealsLive, { providerKey: "fixture", provider: "Fixture", city: "Fixture", vaultToken: travelWriter })).toMatchObject({ available: false, reason: "render-service not configured" });
   });
 
   it("preflights data permission before a paid-capable planner call", async () => {

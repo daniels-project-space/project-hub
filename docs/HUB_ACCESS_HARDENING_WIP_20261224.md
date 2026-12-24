@@ -45,7 +45,8 @@ Internal refresh cleanup uses a shared internal-only mutation; synthetic provide
 responses verify stale-asset cleanup. The separately token-authenticated bridge
 ingest remains on its existing contract. No live provider or account is involved.
 
-Fourteen public travel provider actions now check the owner session or an
+The fourteen travel provider actions and the separate Hub travel-deals rendering
+action now check the owner session or an
 explicit `project-hub-travel-actions` write capability before reading provider
 keys or doing work. A generic vault scope, wildcard-only scope, and Hub-data
 scope alone do not authorize provider actions. The nested stay-offer lookup
@@ -56,6 +57,8 @@ records. The planner, place enrichment and booking parser check both action and
 data capabilities before paid-capable work. Scheduled enrichment uses internal
 handlers without persisting an owner session. Existing workers and browser
 clients have not been migrated; scheduled-job revocation behavior needs review.
+The rendering-service identity is unverified; no render service or worker was
+invoked or modified by this work.
 
 One travel action regression intentionally fails: the existing planner sends a
 second AI request after an ambiguous lost response. Durable request identity,
