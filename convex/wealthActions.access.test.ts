@@ -3,11 +3,33 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { createVaultSession } from "../src/lib/vault-control";
+import { refreshPricesInternal } from "./wealthActions";
 
 const modules = import.meta.glob("./**/*.*s");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("wealth refresh authorization", () => {
+  it("does not return raw asset update errors and continues with other assets", async () => {
+    const secret = "synthetic-mutation-error-secret";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const assets = [
+        { _id: "first", category: "property", label: "First", source: "manual", currency: "GBP", lastValueGBP: 42 },
+        { _id: "second", category: "property", label: "Second", source: "manual", currency: "GBP", lastValueGBP: 43 },
+      ];
+      const runMutation = vi.fn(async (_ref, args) => {
+        if (args.id === "first") throw new Error(secret);
+      });
+      const ctx = { runQuery: vi.fn().mockResolvedValueOnce(assets).mockResolvedValueOnce(null), runMutation };
+      const action = refreshPricesInternal as unknown as { _handler: (context: typeof ctx, args: object) => Promise<{ updated: number; errors: string[] }> };
+      const result = await action._handler(ctx, {});
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(result.errors).toContain("property/First: refresh failed; verify current value");
+      expect(result.updated).toBe(1);
+      expect(runMutation).toHaveBeenCalledTimes(2);
+    } finally { warn.mockRestore(); }
+  });
   it("does not log stock provider credentials on failed or thrown requests", async () => {
     const secret = "synthetic-stock-secret-never-log";
     let throws = false;

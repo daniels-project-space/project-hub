@@ -581,8 +581,8 @@ export const refreshPricesInternal = internalAction({
             updated++;
           }
         }
-      } catch (e) {
-        errors.push(`${a.category}/${a.label}: ${String(e)}`);
+      } catch {
+        errors.push(`${a.category}/${a.label}: refresh failed; verify current value`);
       }
     }
     return { updated, errors };
