@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { newTripValidator } from "./lib/plannerShapes";
 
 export default defineSchema({
   // Widgets the dashboard renders. Each row = one widget instance.
@@ -328,12 +329,14 @@ export default defineSchema({
   // Planner results are kept until explicitly applied or reconciled. This
   // table is server-owned; public access goes through the guarded trips API.
   plannerDrafts: defineTable({
-    tripId: v.id("trips"),
-    baseSnapshot: v.string(),
+    kind: v.union(v.literal("existing"), v.literal("new")),
+    tripId: v.optional(v.id("trips")),
+    baseSnapshot: v.optional(v.string()),
     state: v.union(v.literal("pending"), v.literal("ready"), v.literal("applied"), v.literal("conflict")),
     days: v.optional(v.any()),
+    newTrip: v.optional(newTripValidator),
     createdAt: v.number(),
-  }).index("by_trip", ["tripId"]),
+  }).index("by_trip", ["tripId"]).index("by_kind_state", ["kind", "state"]),
 
   // One day within a trip. `dayIndex` is the 0-based ordinal (sort key);
   // `date` is optional so undated/template days are valid. `weather` is the raw

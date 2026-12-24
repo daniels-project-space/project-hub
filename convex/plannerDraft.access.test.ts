@@ -55,4 +55,34 @@ describe("planner draft transaction", () => {
       expect((await c.query(api.trips.listPlannerDrafts, { tripId, vaultSession }))[0]).toMatchObject({ state: "conflict", days: [{ items: [{ title: "Generated" }] }] });
     }
   });
+
+  it("creates a new trip and itinerary once, with authenticated recovery", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const vaultSession = createVaultSession(), c = convexTest(schema, modules);
+    const draftId = await c.mutation(internal.trips.beginPlannerDraft, {});
+    const days = [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }];
+    const newTrip = { title: "New fixture", destCity: "Fixture" };
+    await c.mutation(internal.trips.savePlannerDraft, { draftId, days, newTrip });
+    await expect(c.query(api.trips.listNewPlannerDrafts, {})).rejects.toThrow("Vault authentication required");
+    await expect(c.mutation(api.trips.applyPlannerDraft, { draftId })).rejects.toThrow("Vault authentication required");
+    const [first, second] = await Promise.all([
+      c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession }),
+      c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession }),
+    ]);
+    expect(first).toEqual(second);
+    expect(first.applied).toBe(true);
+    expect(await c.query(api.trips.list, { vaultSession })).toHaveLength(1);
+    expect((await c.query(api.trips.getFull, { tripId: first.tripId!, vaultSession }))?.items.map(i => i.title)).toEqual(["Generated"]);
+    expect(await c.query(api.trips.listNewPlannerDrafts, { vaultSession })).toMatchObject([{ _id: draftId, state: "applied", tripId: first.tripId }]);
+  });
+
+  it("rolls back trip creation if itinerary validation fails", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const vaultSession = createVaultSession(), c = convexTest(schema, modules);
+    const draftId = await c.mutation(internal.trips.beginPlannerDraft, {});
+    await c.mutation(internal.trips.savePlannerDraft, { draftId, newTrip: { title: "Fixture" }, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Invalid", priceGbp: NaN }] }] });
+    await expect(c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession })).rejects.toThrow("priceGbp");
+    expect(await c.query(api.trips.list, { vaultSession })).toEqual([]);
+    expect((await c.query(api.trips.listNewPlannerDrafts, { vaultSession }))[0].state).toBe("ready");
+  });
 });

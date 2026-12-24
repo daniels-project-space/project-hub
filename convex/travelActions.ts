@@ -488,9 +488,7 @@ export const planTrip = action({
 
     // Capture the current trip and its children before sending a paid request.
     // The result is retained before any attempt to replace those children.
-    const draftId = args.tripId
-      ? await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId: args.tripId })
-      : undefined;
+    const draftId = await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId: args.tripId });
 
     // A lost response can mean the provider accepted and billed the request.
     // Do not automatically send it again without a durable operation receipt.
@@ -511,14 +509,7 @@ export const planTrip = action({
           ? ` (${startDate})`
           : "";
 
-    // Persist: create the trip if the caller didn't supply one.
-    let tripId: Id<"trips">;
-    if (args.tripId) {
-      tripId = args.tripId;
-    } else {
-      tripId = await ctx.runMutation(api.trips.create, {
-        vaultToken: args.vaultToken,
-        vaultSession: args.vaultSession,
+    const newTrip = args.tripId ? undefined : {
         title: `${destCity}${titleDates}`,
         startDate,
         endDate,
@@ -533,18 +524,14 @@ export const planTrip = action({
             ? itinerary.destCountryCode
             : undefined,
         active: true,
-      });
+    };
+    await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, days, newTrip });
+    const applied = await ctx.runMutation(api.trips.applyPlannerDraft, { draftId, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
+    if (!applied.applied) {
+      throw new Error("Trip changed during planning. The generated plan was saved for review; your edits were kept.");
     }
-
-    if (draftId) {
-      await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, days });
-      const applied = await ctx.runMutation(api.trips.applyPlannerDraft, { draftId, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
-      if (!applied.applied) {
-        throw new Error("Trip changed during planning. The generated plan was saved for review; your edits were kept.");
-      }
-    } else {
-      await ctx.runMutation(api.trips.replaceItinerary, { tripId, days, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
-    }
+    const tripId = applied.tripId;
+    if (!tripId) throw new Error("Applied planner draft has no trip");
 
     // Fire-and-forget: backfill real Google Places photos + website/maps links
     // onto the freshly-planned items. Scheduled (not awaited) so the plan returns

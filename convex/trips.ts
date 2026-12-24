@@ -2,6 +2,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { v, type Infer } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
+import { newTripValidator } from "./lib/plannerShapes";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
@@ -531,24 +532,30 @@ async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<stri
 }
 
 export const beginPlannerDraft = internalMutation({
-  args: { tripId: v.id("trips") },
+  args: { tripId: v.optional(v.id("trips")) },
   handler: async (ctx, { tripId }) => {
-    const baseSnapshot = await plannerSnapshot(ctx, tripId);
+    const baseSnapshot = tripId ? await plannerSnapshot(ctx, tripId) : undefined;
     if (baseSnapshot === null) throw new Error("Trip not found");
-    return await ctx.db.insert("plannerDrafts", { tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
+    return await ctx.db.insert("plannerDrafts", { kind: tripId ? "existing" : "new", tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
   },
 });
 
 export const savePlannerDraft = internalMutation({
-  args: { draftId: v.id("plannerDrafts"), days: plannedDaysValidator },
-  handler: async (ctx, { draftId, days }) => {
+  args: { draftId: v.id("plannerDrafts"), days: plannedDaysValidator, newTrip: v.optional(newTripValidator) },
+  handler: async (ctx, { draftId, days, newTrip }) => {
     const draft = await ctx.db.get(draftId);
     if (!draft) throw new Error("Planner draft not found");
+    if ((draft.kind === "new") !== !!newTrip) throw new Error("Planner draft target does not match result");
+    if (newTrip) {
+      assertFinite("budgetGbp", newTrip.budgetGbp);
+      assertFinite("destLat", newTrip.destLat);
+      assertFinite("destLng", newTrip.destLng);
+    }
     if (draft.state !== "pending") {
-      if (JSON.stringify(draft.days) === JSON.stringify(days)) return;
+      if (JSON.stringify(draft.days) === JSON.stringify(days) && JSON.stringify(draft.newTrip) === JSON.stringify(newTrip)) return;
       throw new Error("Planner draft already has a different result");
     }
-    await ctx.db.patch(draftId, { days, state: "ready" });
+    await ctx.db.patch(draftId, { days, newTrip, state: "ready" });
   },
 });
 
@@ -558,9 +565,20 @@ export const applyPlannerDraft = mutation({
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const draft = await ctx.db.get(draftId);
     if (!draft) throw new Error("Planner draft not found");
-    if (draft.state === "applied") return { applied: true, tripId: draft.tripId };
+    if (draft.state === "applied") {
+      if (!draft.tripId) throw new Error("Applied planner draft has no trip");
+      return { applied: true, tripId: draft.tripId };
+    }
     if (draft.state === "conflict") return { applied: false, tripId: draft.tripId };
     if (draft.state !== "ready" || !draft.days) throw new Error("Planner result is not ready");
+    if (draft.kind === "new") {
+      if (!draft.newTrip || draft.tripId) throw new Error("Invalid new-trip planner draft");
+      const tripId = await ctx.db.insert("trips", { ...draft.newTrip, createdAt: Date.now() });
+      await writeItinerary(ctx, tripId, draft.days as PlannedDays);
+      await ctx.db.patch(draftId, { state: "applied", tripId });
+      return { applied: true, tripId };
+    }
+    if (!draft.tripId || !draft.baseSnapshot) throw new Error("Invalid existing-trip planner draft");
     if (await plannerSnapshot(ctx, draft.tripId) !== draft.baseSnapshot) {
       await ctx.db.patch(draftId, { state: "conflict" });
       return { applied: false, tripId: draft.tripId };
@@ -578,6 +596,19 @@ export const listPlannerDrafts = query({
     const drafts = await ctx.db.query("plannerDrafts").withIndex("by_trip", q => q.eq("tripId", tripId)).order("desc").take(50);
     return drafts.map(({ _id, _creationTime, tripId: id, state, days, createdAt }) => ({
       _id, _creationTime, tripId: id, state, days, createdAt,
+    }));
+  },
+});
+
+export const listNewPlannerDrafts = query({
+  args: hubCredentials,
+  handler: async (ctx, { vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const drafts = await Promise.all((["pending", "ready", "applied"] as const).map(state =>
+      ctx.db.query("plannerDrafts").withIndex("by_kind_state", q => q.eq("kind", "new").eq("state", state)).order("desc").take(50),
+    ));
+    return drafts.flat().sort((a, b) => b._creationTime - a._creationTime).slice(0, 50).map(({ _id, _creationTime, tripId, state, days, newTrip, createdAt }) => ({
+      _id, _creationTime, tripId, state, days, newTrip, createdAt,
     }));
   },
 });

@@ -90,10 +90,15 @@ owner edit and generated draft. A synthetic regression, authorization-expiry
 case and ten concurrent races on a disposable Convex backend pass. Replaying an
 applied draft does not overwrite later edits. No real provider was called.
 
-This remains incomplete and must not be deployed: new-trip generation still
-uses the old separate create/replace path; retries have no durable request ID;
-a response lost before the result is stored remains uncertain; there is no UI
-for reviewing or applying a conflict; and draft retention, privacy, document
+New-trip generation now saves the plan before applying it, then creates the trip
+and its itinerary in one transaction. Duplicate applies resolve to one trip,
+and authorization expiry retains the plan for an authenticated recovery path.
+A disposable Convex backend passed ten duplicate-apply races.
+
+This remains incomplete and must not be deployed: retries have no durable request ID;
+a response lost before the result is stored remains uncertain; recovery
+applies do not yet schedule normal enrichment; there is no UI for reviewing or
+applying a conflict; and draft retention, privacy, document
 size limits, and bounded lifecycle cleanup need design. The existing browser
 callers have not been migrated to the chosen authentication transport. A saved
 draft does not prove a provider receipt or eliminate repeat billing.

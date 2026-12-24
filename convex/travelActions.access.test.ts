@@ -144,6 +144,24 @@ describe("travel provider action authorization", () => {
     expect((await c.query(api.trips.getFull, { tripId, vaultSession: freshSession }))?.items).toEqual([]);
   });
 
+  it("retains a new-trip plan when authorization expires before creation", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const vaultSession = createVaultSession(), c = convexTest(schema, modules);
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "t".repeat(48));
+      return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated plan" }] }] } }] });
+    }));
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultSession })).rejects.toThrow("Vault authentication required");
+    const freshSession = createVaultSession();
+    expect(await c.query(api.trips.list, { vaultSession: freshSession })).toEqual([]);
+    expect(await c.run(async (ctx) => ctx.db.query("plannerDrafts").collect())).toHaveLength(1);
+    const drafts = await c.query(api.trips.listNewPlannerDrafts, { vaultSession: freshSession });
+    expect(drafts).toMatchObject([{ state: "ready", days: [{ items: [{ title: "Generated plan" }] }], newTrip: { destCity: "Fixture" } }]);
+  });
+
   it("saves an owner-authorized synthetic plan and schedules enrichment without storing the session", async () => {
     vi.useFakeTimers();
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));

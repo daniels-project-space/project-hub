@@ -45,8 +45,14 @@ test('data and wealth-action entry paths require a scoped credential on an isola
         await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Generated' }] }] });
         return draftId;
       }});
+      export const makeNew = action({ args: {}, handler: async (ctx) => {
+        const draftId = await ctx.runMutation(internal.trips.beginPlannerDraft, {});
+        await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, newTrip: { title: 'New race fixture' }, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Generated' }] }] });
+        return draftId;
+      }});
     `);
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
+    fs.copyFileSync(path.join(root, 'convex/lib/plannerShapes.ts'), path.join(dir, 'convex/lib/plannerShapes.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
     fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'));
@@ -138,6 +144,23 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
     const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
+    for (let i = 0; i < 10; i++) {
+      const draftId = await client.action(anyApi.plannerFixture.makeNew, {});
+      if (i === 0) {
+        await assert.rejects(client.query(anyApi.trips.listNewPlannerDrafts, {}), /Vault authentication required/);
+        assert.equal((await client.query(anyApi.trips.listNewPlannerDrafts, { vaultSession }))[0].state, 'ready');
+      }
+      const [a, b] = await Promise.all([
+        client.mutation(anyApi.trips.applyPlannerDraft, { draftId, vaultSession }),
+        client.mutation(anyApi.trips.applyPlannerDraft, { draftId, vaultSession }),
+      ]);
+      assert.deepEqual(a, b);
+      assert.equal(a.applied, true);
+      assert.equal((await client.query(anyApi.trips.list, { vaultSession })).length, 2);
+      assert.deepEqual((await client.query(anyApi.trips.getFull, { tripId: a.tripId, vaultSession })).items.map(item => item.title), ['Generated']);
+      if (i === 0) assert.equal((await client.query(anyApi.trips.listNewPlannerDrafts, { vaultSession }))[0].tripId, a.tripId);
+      await client.mutation(anyApi.trips.remove, { tripId: a.tripId, vaultSession });
+    }
     for (let i = 0; i < 10; i++) {
       const raceTrip = await client.mutation(anyApi.trips.create, { title: `Race ${i}`, vaultSession });
       const draftId = await client.action(anyApi.plannerFixture.make, { tripId: raceTrip });
