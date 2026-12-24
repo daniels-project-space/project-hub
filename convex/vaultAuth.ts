@@ -1,4 +1,4 @@
-import { internalQuery, mutation, query } from "./_generated/server";
+import { internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 
 type VaultCredentials = { vaultToken?: string };
@@ -327,6 +327,16 @@ export async function requireHubHuntAction(
   throw new Error("Vault authentication required");
 }
 
+export async function requireHubTravelAction(
+  ctx: QueryCtx | MutationCtx, credentials: { vaultToken?: string; vaultSession?: string },
+): Promise<void> {
+  if (credentials.vaultToken !== undefined && credentials.vaultSession !== undefined) {
+    throw new Error("Provide exactly one Hub credential");
+  }
+  if (credentials.vaultSession !== undefined) return await requireProjectHubVaultSession(credentials.vaultSession);
+  await requireExplicitTravelActionCapability(ctx, { vaultToken: credentials.vaultToken });
+}
+
 export async function requireHubDataAccess(
   ctx: any, credentials: { vaultToken?: string; vaultSession?: string }, write: boolean,
 ): Promise<void> {
@@ -352,11 +362,7 @@ export const authorizeHubDataWrite = internalQuery({
 export const authorizeTravelAction = internalQuery({
   args: { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) },
   handler: async (ctx, credentials) => {
-    if (credentials.vaultToken !== undefined && credentials.vaultSession !== undefined) {
-      throw new Error("Provide exactly one Hub credential");
-    }
-    if (credentials.vaultSession !== undefined) await requireProjectHubVaultSession(credentials.vaultSession);
-    else await requireExplicitTravelActionCapability(ctx, { vaultToken: credentials.vaultToken });
+    await requireHubTravelAction(ctx, credentials);
     return true;
   },
 });

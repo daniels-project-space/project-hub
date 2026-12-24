@@ -5,7 +5,7 @@ import schema from "./schema";
 import { createVaultSession } from "../src/lib/vault-control";
 
 const modules = import.meta.glob("./**/*.*s");
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe("planner draft transaction", () => {
   it("retains generated output and refuses to replace a concurrently edited itinerary", async () => {
@@ -84,5 +84,46 @@ describe("planner draft transaction", () => {
     await expect(c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession })).rejects.toThrow("priceGbp");
     expect(await c.query(api.trips.list, { vaultSession })).toEqual([]);
     expect((await c.query(api.trips.listNewPlannerDrafts, { vaultSession }))[0].state).toBe("ready");
+  });
+
+  it("schedules enrichment exactly once when a saved plan is recovered", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const vaultSession = createVaultSession();
+    for (const kind of ["new", "existing"] as const) {
+      const c = convexTest(schema, modules);
+      const tripId = kind === "existing" ? await c.mutation(api.trips.create, { title: "Existing", vaultSession }) : undefined;
+      const { draftId } = await c.mutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) });
+      await c.mutation(internal.trips.savePlannerDraft, { draftId, newTrip: kind === "new" ? { title: "Fixture" } : undefined, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }] });
+      await expect(c.mutation(api.trips.applyPlannerDraft, { draftId })).rejects.toThrow("Vault authentication required");
+      expect(await c.run(async ctx => ctx.db.system.query("_scheduled_functions").collect())).toHaveLength(0);
+      const applied = await c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession });
+      await c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession });
+      const jobs = await c.run(async ctx => ctx.db.system.query("_scheduled_functions").collect());
+      expect(jobs).toHaveLength(1);
+      expect(JSON.stringify(jobs)).toContain(applied.tripId);
+      expect(JSON.stringify(jobs)).not.toContain(vaultSession);
+      await c.finishAllScheduledFunctions(() => vi.runAllTimers());
+    }
+  });
+
+  it("requires both data and travel action capabilities before scheduling recovery", async () => {
+    vi.useFakeTimers();
+    const c = convexTest(schema, modules);
+    const dataOnly = "d".repeat(40), travelOnly = "t".repeat(40), wildcard = "w".repeat(40), both = "b".repeat(40);
+    await c.run(async ctx => {
+      for (const [name, token, services] of [["data", dataOnly, ["project-hub-data"]], ["travel", travelOnly, ["project-hub-travel-actions"]], ["wildcard", wildcard, ["*"]], ["both", both, ["project-hub-data", "project-hub-travel-actions"]]] as const) {
+        await ctx.db.insert("vaultClients", { name, token, services: [...services], canWrite: true, active: true, createdAt: 1, updatedAt: 1 });
+      }
+    });
+    const { draftId } = await c.mutation(internal.trips.beginPlannerDraft, { operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) });
+    await c.mutation(internal.trips.savePlannerDraft, { draftId, newTrip: { title: "Fixture" }, days: [] });
+    for (const vaultToken of [dataOnly, travelOnly, wildcard]) {
+      await expect(c.mutation(api.trips.applyPlannerDraft, { draftId, vaultToken })).rejects.toThrow("Vault authentication required");
+    }
+    expect(await c.run(async ctx => ctx.db.system.query("_scheduled_functions").collect())).toHaveLength(0);
+    expect((await c.mutation(api.trips.applyPlannerDraft, { draftId, vaultToken: both })).applied).toBe(true);
   });
 });

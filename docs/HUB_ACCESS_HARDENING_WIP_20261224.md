@@ -109,9 +109,17 @@ This remains incomplete and must not be deployed: session storage does not
 survive all browser or device changes and the recovery interface is not built;
 a new operation ID can still represent a duplicate request. A pending attempt
 may be unsent, rejected, accepted or billed, and a response lost before the result
-is stored remains uncertain; recovery
-applies do not yet schedule normal enrichment; there is no UI for reviewing or
-applying a conflict; and draft retention, privacy, document
+is stored remains uncertain; there is no UI for reviewing or applying a
+conflict; and draft retention, privacy, document
 size limits, and bounded lifecycle cleanup need design. The existing browser
 callers have not been migrated to the chosen authentication transport. A saved
 draft does not prove a provider receipt or eliminate repeat billing.
+
+Applying a saved plan now schedules normal enrichment in the same mutation as
+the itinerary write, including recovery. Replay and conflicts do not schedule
+another task. The shared boundary requires both Hub-data write and travel-action
+capabilities before scheduling. Synthetic tests cover new/existing paths,
+replay, denied scopes and credentials omitted from scheduled arguments. The
+disposable backend tests check actual scheduled records and scope enforcement.
+The scheduler still does not recheck a worker's authorization after enqueue;
+revocation and cancellation semantics require review before release.

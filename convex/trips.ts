@@ -2,6 +2,8 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { v, type Infer } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
+import { requireHubTravelAction } from "./vaultAuth";
+import { internal } from "./_generated/api";
 import { newTripValidator } from "./lib/plannerShapes";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
@@ -572,6 +574,7 @@ export const applyPlannerDraft = mutation({
   args: { ...hubCredentials, draftId: v.id("plannerDrafts") },
   handler: async (ctx, { draftId, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireHubTravelAction(ctx, { vaultToken, vaultSession });
     const draft = await ctx.db.get(draftId);
     if (!draft) throw new Error("Planner draft not found");
     if (draft.state === "applied") {
@@ -585,6 +588,7 @@ export const applyPlannerDraft = mutation({
       const tripId = await ctx.db.insert("trips", { ...draft.newTrip, createdAt: Date.now() });
       await writeItinerary(ctx, tripId, draft.days as PlannedDays);
       await ctx.db.patch(draftId, { state: "applied", tripId });
+      await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, { tripId });
       return { applied: true, tripId };
     }
     if (!draft.tripId || !draft.baseSnapshot) throw new Error("Invalid existing-trip planner draft");
@@ -594,6 +598,7 @@ export const applyPlannerDraft = mutation({
     }
     await writeItinerary(ctx, draft.tripId, draft.days as PlannedDays);
     await ctx.db.patch(draftId, { state: "applied" });
+    await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, { tripId: draft.tripId });
     return { applied: true, tripId: draft.tripId };
   },
 });

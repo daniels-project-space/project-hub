@@ -37,11 +37,15 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     for (const file of ['notes.ts', 'todos.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'jarvisContext.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'renderActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     // This adapter exists only in the disposable, network-isolated backend.
     fs.writeFileSync(path.join(dir, 'convex/plannerFixture.ts'), `
-      import { action, mutation } from './_generated/server';
+      import { action, mutation, query } from './_generated/server';
       import { internal } from './_generated/api';
       import { v } from 'convex/values';
       export const seed = mutation({ args: {}, handler: async (ctx) => {
         await ctx.db.insert('secrets', { service: 'anthropic', keyName: 'ANTHROPIC_API_KEY', value: 'synthetic-only', scopes: [], aliases: [], sourceFiles: [] });
+      }});
+      export const jobs = query({ args: { tripId: v.id('trips') }, handler: async (ctx, { tripId }) => {
+        const jobs = await ctx.db.system.query('_scheduled_functions').collect();
+        return jobs.filter(job => JSON.stringify(job.args).includes(tripId)).map(job => job.name);
       }});
       export const make = action({ args: { tripId: v.id('trips') }, handler: async (ctx, { tripId }) => {
         const { draftId } = await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: 'f'.repeat(64) });
@@ -147,6 +151,22 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
     const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
+    const dataToken = crypto.randomBytes(32).toString('hex');
+    const travelToken = crypto.randomBytes(32).toString('hex');
+    const combinedToken = crypto.randomBytes(32).toString('hex');
+    for (const [name, token, services] of [
+      ['recovery-data', dataToken, ['project-hub-data']],
+      ['recovery-travel', travelToken, ['project-hub-travel-actions']],
+      ['recovery-both', combinedToken, ['project-hub-data', 'project-hub-travel-actions']],
+    ]) await client.mutation(anyApi.vaultAuth.upsertClient, { rootToken, name, token, services, canWrite: true });
+    const restrictedDraft = await client.action(anyApi.plannerFixture.makeNew, {});
+    for (const vaultToken of [dataToken, travelToken]) {
+      await assert.rejects(client.mutation(anyApi.trips.applyPlannerDraft, { draftId: restrictedDraft, vaultToken }), /Vault authentication required/);
+    }
+    const recovered = await client.mutation(anyApi.trips.applyPlannerDraft, { draftId: restrictedDraft, vaultToken: combinedToken });
+    assert.equal(recovered.applied, true);
+    assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId: recovered.tripId }), ['travelActions.js:enrichTripPlacesInternal']);
+    await client.mutation(anyApi.trips.remove, { tripId: recovered.tripId, vaultSession });
     for (let i = 0; i < 10; i++) {
       const draftId = await client.action(anyApi.plannerFixture.makeNew, {});
       if (i === 0) {
@@ -161,6 +181,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.equal(a.applied, true);
       assert.equal((await client.query(anyApi.trips.list, { vaultSession })).length, 2);
       assert.deepEqual((await client.query(anyApi.trips.getFull, { tripId: a.tripId, vaultSession })).items.map(item => item.title), ['Generated']);
+      assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId: a.tripId }), ['travelActions.js:enrichTripPlacesInternal']);
       if (i === 0) assert.equal((await client.query(anyApi.trips.listNewPlannerDrafts, { vaultSession }))[0].tripId, a.tripId);
       await client.mutation(anyApi.trips.remove, { tripId: a.tripId, vaultSession });
     }
@@ -176,6 +197,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.deepEqual(raceResult.items.map(item => item.title), ['Owner edit']);
       const drafts = await client.query(anyApi.trips.listPlannerDrafts, { tripId: raceTrip, vaultSession });
       assert.ok(['applied', 'conflict'].includes(drafts[0].state));
+      assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId: raceTrip }), drafts[0].state === 'applied' ? ['travelActions.js:enrichTripPlacesInternal'] : []);
       assert.equal(drafts[0].days[0].items[0].title, 'Generated');
     }
     const dayId = await client.mutation(anyApi.trips.addDay,{tripId:trip,dayIndex:0,vaultSession});

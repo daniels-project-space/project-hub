@@ -549,13 +549,6 @@ export const planTrip = action({
     const tripId = applied.tripId;
     if (!tripId) throw new Error("Applied planner draft has no trip");
 
-    // Fire-and-forget: backfill real Google Places photos + website/maps links
-    // onto the freshly-planned items. Scheduled (not awaited) so the plan returns
-    // immediately and images/links land reactively as the enrichment completes.
-    await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, {
-      tripId,
-    });
-
     return { tripId };
   },
 });
