@@ -639,11 +639,13 @@ export const enrichTripPlacesInternal = internalAction({
         }
 
         if (patch.image !== undefined || patch.link !== undefined) {
-          await ctx.runMutation(internal.trips._updateItemForTravel, {
+          const result = await ctx.runMutation(internal.trips._applyPlaceEnrichment, {
+            tripId,
             itemId: it._id,
+            expected: { title: it.title, kind: it.kind, address: it.address, destCity },
             patch,
           });
-          enriched += 1;
+          if (result.applied) enriched += 1;
         }
       } catch {
         /* one bad lookup shouldn't abort the batch */

@@ -57,6 +57,9 @@ test('data and wealth-action entry paths require a scoped credential on an isola
         await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, newTrip: { title: 'New race fixture' }, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Generated' }] }] });
         return draftId;
       }});
+      export const applyPlace = action({ args: { tripId: v.id('trips'), itemId: v.id('tripItems') }, handler: async (ctx, { tripId, itemId }) => {
+        return await ctx.runMutation(internal.trips._applyPlaceEnrichment, { tripId, itemId, expected: { title: 'Fixture', kind: 'place', destCity: '' }, patch: { link: 'https://provider.example/place' } });
+      }});
     `);
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.copyFileSync(path.join(root, 'convex/lib/plannerShapes.ts'), path.join(dir, 'convex/lib/plannerShapes.ts'));
@@ -202,6 +205,13 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     }
     const dayId = await client.mutation(anyApi.trips.addDay,{tripId:trip,dayIndex:0,vaultSession});
     const itemId = await client.mutation(anyApi.trips.addItem,{tripId:trip,dayId,kind:'place',title:'Fixture',vaultSession});
+    await client.mutation(anyApi.trips.updateItem, { itemId, patch: { link: 'https://owner.example/place' }, vaultSession });
+    assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: false });
+    assert.equal((await client.query(anyApi.trips.getFull, { tripId: trip, vaultSession })).items[0].link, 'https://owner.example/place');
+    await client.mutation(anyApi.trips.updateItem, { itemId, patch: { link: '' }, vaultSession });
+    assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: true });
+    await client.mutation(anyApi.trips.updateItem, { itemId, patch: { title: 'Changed', link: '' }, vaultSession });
+    assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: false });
     const todoId = await client.mutation(anyApi.tripExtras.addTodo,{tripId:trip,text:'Fixture',vaultSession});
     const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,city:'Fixture',vaultSession});
     const flightId = await client.mutation(anyApi.tripExtras.addFlight,{tripId:trip,segments:[],vaultSession});

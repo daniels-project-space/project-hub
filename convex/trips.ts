@@ -351,9 +351,24 @@ export const updateItem = mutation({
   },
 });
 
-export const _updateItemForTravel = internalMutation({
-  args: { itemId: v.id("tripItems"), patch: itemPatchValidator },
-  handler: async (ctx, { itemId, patch }) => await updateTripItem(ctx, itemId, patch),
+export const _applyPlaceEnrichment = internalMutation({
+  args: {
+    tripId: v.id("trips"), itemId: v.id("tripItems"),
+    expected: v.object({ title: v.string(), kind: v.string(), address: v.optional(v.string()), destCity: v.string() }),
+    patch: v.object({ image: v.optional(v.string()), link: v.optional(v.string()) }),
+  },
+  handler: async (ctx, { tripId, itemId, expected, patch }) => {
+    const item = await ctx.db.get(itemId);
+    const trip = await ctx.db.get(tripId);
+    if (!item || !trip || item.tripId !== tripId || item.title !== expected.title || item.kind !== expected.kind ||
+        item.address !== expected.address || (trip.destCity ?? "") !== expected.destCity) return { applied: false };
+    const changes: { image?: string; link?: string } = {};
+    if (!item.image && patch.image) changes.image = patch.image;
+    if (!item.link && patch.link) changes.link = patch.link;
+    if (!changes.image && !changes.link) return { applied: false };
+    await ctx.db.patch(itemId, changes);
+    return { applied: true };
+  },
 });
 
 /** Delete a single item. */

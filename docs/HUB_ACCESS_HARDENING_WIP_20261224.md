@@ -123,3 +123,18 @@ replay, denied scopes and credentials omitted from scheduled arguments. The
 disposable backend tests check actual scheduled records and scope enforcement.
 The scheduler still does not recheck a worker's authorization after enqueue;
 revocation and cancellation semantics require review before release.
+
+Place-enrichment WIP now compares the current trip destination and item identity
+(title, kind, address, trip) inside the write mutation, and only fills image/link
+fields that remain empty. Synthetic regressions reproduced overwritten owner
+links and stale place lookups on both public and internal entry paths; the new
+checks preserve those edits. A separate disposable backend confirmed the shared
+mutation against synthetic records. No real provider was called.
+
+This path remains unreleased: if a photo was stored in Convex before the write
+is rejected or another image wins the race, the newly stored photo may be left
+unused. Safe idempotent ownership and cleanup of staged files, including a
+crash between storing and recording ownership, is not implemented. Do not
+blindly delete a file after an uncertain mutation result: a successful earlier
+write or another reference could still use it. File-URL access and retention
+also need review under the Hub's private-data model.
