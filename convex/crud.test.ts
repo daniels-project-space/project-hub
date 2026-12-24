@@ -27,7 +27,7 @@ function rawT() {
 function t() {
   const c = rawT();
   const vaultSession = createVaultSession();
-  const isPrivateFunction = (reference: AnyFunctionReference) => /^(todos|notes):/.test(getFunctionName(reference));
+  const isPrivateFunction = (reference: AnyFunctionReference) => /^(todos|notes|events):/.test(getFunctionName(reference));
   return {
     query: (reference: AnyFunctionReference, args: Record<string, unknown>) => c.query(
       reference as never,

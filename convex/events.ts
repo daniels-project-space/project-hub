@@ -1,5 +1,8 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const credentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 /** Reject non-finite numeric inputs (NaN/Infinity) before they reach the DB. */
 function assertFinite(name: string, value: number | undefined): void {
@@ -9,8 +12,9 @@ function assertFinite(name: string, value: number | undefined): void {
 }
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: credentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     return await ctx.db
       .query("events")
       .withIndex("by_start")
@@ -21,6 +25,7 @@ export const list = query({
 
 export const create = mutation({
   args: {
+    ...credentials,
     title: v.string(),
     start: v.number(),
     end: v.optional(v.number()),
@@ -30,7 +35,8 @@ export const create = mutation({
     notes: v.optional(v.string()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { title, start, end, allDay, color, location, notes, ownerId }) => {
+  handler: async (ctx, { title, start, end, allDay, color, location, notes, ownerId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("start", start);
     assertFinite("end", end);
     return await ctx.db.insert("events", {
@@ -51,6 +57,7 @@ export const add = create;
 
 export const update = mutation({
   args: {
+    ...credentials,
     id: v.id("events"),
     title: v.optional(v.string()),
     start: v.optional(v.number()),
@@ -61,7 +68,8 @@ export const update = mutation({
     notes: v.optional(v.string()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { id, start, end, ...rest }) => {
+  handler: async (ctx, { id, start, end, vaultToken, vaultSession, ...rest }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("start", start);
     assertFinite("end", end);
     const patch: Record<string, unknown> = {};
@@ -74,8 +82,9 @@ export const update = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("events") },
-  handler: async (ctx, { id }) => {
+  args: { ...credentials, id: v.id("events") },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(id);
   },
 });
