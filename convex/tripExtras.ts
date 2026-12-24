@@ -1,6 +1,9 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 /** Reject non-finite numeric inputs (NaN/Infinity) before they reach the DB.
  *  Mirrors the guard in convex/trips.ts / todos.ts so callers get a clear
@@ -26,8 +29,9 @@ function definedOnly<T extends Record<string, unknown>>(obj: T): Record<string, 
 
 /** All todos for a trip, sorted by position (ascending). Reactive. */
 export const listTodos = query({
-  args: { tripId: v.id("trips") },
-  handler: async (ctx, { tripId }): Promise<Doc<"tripTodos">[]> => {
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<Doc<"tripTodos">[]> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     return (
       await ctx.db
         .query("tripTodos")
@@ -39,8 +43,9 @@ export const listTodos = query({
 
 /** Append a todo. position auto-assigned as max+1 within the trip. */
 export const addTodo = mutation({
-  args: { tripId: v.id("trips"), text: v.string() },
-  handler: async (ctx, { tripId, text }): Promise<Id<"tripTodos">> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), text: v.string() },
+  handler: async (ctx, { tripId, text , vaultToken, vaultSession }): Promise<Id<"tripTodos">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const existing = await ctx.db
       .query("tripTodos")
       .withIndex("by_trip", (q) => q.eq("tripId", tripId))
@@ -58,8 +63,9 @@ export const addTodo = mutation({
 
 /** Flip a todo's done flag. */
 export const toggleTodo = mutation({
-  args: { todoId: v.id("tripTodos") },
-  handler: async (ctx, { todoId }): Promise<Id<"tripTodos">> => {
+  args: { ...hubCredentials, todoId: v.id("tripTodos") },
+  handler: async (ctx, { todoId , vaultToken, vaultSession }): Promise<Id<"tripTodos">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const todo = await ctx.db.get(todoId);
     if (todo) await ctx.db.patch(todoId, { done: !todo.done });
     return todoId;
@@ -68,8 +74,9 @@ export const toggleTodo = mutation({
 
 /** Delete a single todo. */
 export const removeTodo = mutation({
-  args: { todoId: v.id("tripTodos") },
-  handler: async (ctx, { todoId }): Promise<void> => {
+  args: { ...hubCredentials, todoId: v.id("tripTodos") },
+  handler: async (ctx, { todoId , vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(todoId);
   },
 });
@@ -77,8 +84,9 @@ export const removeTodo = mutation({
 /** Rewrite position 0..n from an explicit ordered id list. Ids not belonging to
  *  the trip are ignored. */
 export const reorderTodos = mutation({
-  args: { tripId: v.id("trips"), orderedIds: v.array(v.id("tripTodos")) },
-  handler: async (ctx, { tripId, orderedIds }): Promise<void> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), orderedIds: v.array(v.id("tripTodos")) },
+  handler: async (ctx, { tripId, orderedIds , vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     let position = 0;
     for (const id of orderedIds) {
       const todo = await ctx.db.get(id);
@@ -110,8 +118,9 @@ const legPatchValidator = v.object({
 
 /** All legs for a trip, sorted by order (ascending). Reactive. */
 export const listLegs = query({
-  args: { tripId: v.id("trips") },
-  handler: async (ctx, { tripId }): Promise<Doc<"tripLegs">[]> => {
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<Doc<"tripLegs">[]> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     return (
       await ctx.db
         .query("tripLegs")
@@ -123,7 +132,7 @@ export const listLegs = query({
 
 /** Append a leg. order auto-assigned as max+1 within the trip. */
 export const addLeg = mutation({
-  args: {
+  args: { ...hubCredentials,
     tripId: v.id("trips"),
     city: v.string(),
     lat: v.optional(v.number()),
@@ -132,7 +141,8 @@ export const addLeg = mutation({
     arriveDate: v.optional(v.string()),
     departDate: v.optional(v.string()),
   },
-  handler: async (ctx, args): Promise<Id<"tripLegs">> => {
+  handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"tripLegs">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("lat", args.lat);
     assertFinite("lng", args.lng);
     const existing = await ctx.db
@@ -146,8 +156,9 @@ export const addLeg = mutation({
 
 /** Patch a leg's fields (only provided keys are written). */
 export const updateLeg = mutation({
-  args: { legId: v.id("tripLegs"), patch: legPatchValidator },
-  handler: async (ctx, { legId, patch }): Promise<Id<"tripLegs">> => {
+  args: { ...hubCredentials, legId: v.id("tripLegs"), patch: legPatchValidator },
+  handler: async (ctx, { legId, patch , vaultToken, vaultSession }): Promise<Id<"tripLegs">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("order", patch.order);
     assertFinite("lat", patch.lat);
     assertFinite("lng", patch.lng);
@@ -158,8 +169,9 @@ export const updateLeg = mutation({
 
 /** Delete a single leg. */
 export const removeLeg = mutation({
-  args: { legId: v.id("tripLegs") },
-  handler: async (ctx, { legId }): Promise<void> => {
+  args: { ...hubCredentials, legId: v.id("tripLegs") },
+  handler: async (ctx, { legId , vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(legId);
   },
 });
@@ -167,8 +179,9 @@ export const removeLeg = mutation({
 /** Rewrite order 0..n from an explicit ordered id list. Ids not belonging to
  *  the trip are ignored. */
 export const reorderLegs = mutation({
-  args: { tripId: v.id("trips"), orderedIds: v.array(v.id("tripLegs")) },
-  handler: async (ctx, { tripId, orderedIds }): Promise<void> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), orderedIds: v.array(v.id("tripLegs")) },
+  handler: async (ctx, { tripId, orderedIds , vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     let order = 0;
     for (const id of orderedIds) {
       const leg = await ctx.db.get(id);
@@ -195,8 +208,9 @@ const flightSegmentValidator = v.object({
 
 /** All flights for a trip, sorted by order (ascending). Reactive. */
 export const listFlights = query({
-  args: { tripId: v.id("trips") },
-  handler: async (ctx, { tripId }): Promise<Doc<"tripFlights">[]> => {
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<Doc<"tripFlights">[]> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     return (
       await ctx.db
         .query("tripFlights")
@@ -209,7 +223,7 @@ export const listFlights = query({
 /** Append a flight (one journey, possibly multi-segment). order auto-assigned
  *  as max+1 within the trip. */
 export const addFlight = mutation({
-  args: {
+  args: { ...hubCredentials,
     tripId: v.id("trips"),
     segments: v.array(flightSegmentValidator),
     priceGbp: v.optional(v.number()),
@@ -217,8 +231,9 @@ export const addFlight = mutation({
   },
   handler: async (
     ctx,
-    { tripId, segments, priceGbp, bookLink },
+    { tripId, segments, priceGbp, bookLink , vaultToken, vaultSession },
   ): Promise<Id<"tripFlights">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("priceGbp", priceGbp);
     const existing = await ctx.db
       .query("tripFlights")
@@ -237,12 +252,13 @@ export const addFlight = mutation({
 
 /** Patch a flight: optional new order and/or a full segments replacement. */
 export const updateFlight = mutation({
-  args: {
+  args: { ...hubCredentials,
     flightId: v.id("tripFlights"),
     order: v.optional(v.number()),
     segments: v.optional(v.array(flightSegmentValidator)),
   },
-  handler: async (ctx, { flightId, order, segments }): Promise<Id<"tripFlights">> => {
+  handler: async (ctx, { flightId, order, segments , vaultToken, vaultSession }): Promise<Id<"tripFlights">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("order", order);
     await ctx.db.patch(flightId, definedOnly({ order, segments }));
     return flightId;
@@ -251,8 +267,9 @@ export const updateFlight = mutation({
 
 /** Delete a single flight. */
 export const removeFlight = mutation({
-  args: { flightId: v.id("tripFlights") },
-  handler: async (ctx, { flightId }): Promise<void> => {
+  args: { ...hubCredentials, flightId: v.id("tripFlights") },
+  handler: async (ctx, { flightId , vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(flightId);
   },
 });
@@ -265,13 +282,14 @@ export const removeFlight = mutation({
 /** Lock/unlock a stay as THE booking for its period (2026-07-03). The
  *  trips-overview timeline treats locked stays as committed blocks. */
 export const setStayLocked = mutation({
-  args: {
+  args: { ...hubCredentials,
     stayId: v.id("tripStays"),
     locked: v.boolean(),
     checkIn: v.optional(v.string()),
     checkOut: v.optional(v.string()),
   },
-  handler: async (ctx, { stayId, locked, checkIn, checkOut }) => {
+  handler: async (ctx, { stayId, locked, checkIn, checkOut , vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const patch: Record<string, unknown> = { locked, saved: true };
     if (checkIn !== undefined) patch.checkIn = checkIn;
     if (checkOut !== undefined) patch.checkOut = checkOut;
@@ -281,8 +299,9 @@ export const setStayLocked = mutation({
 });
 
 export const listStays = query({
-  args: { tripId: v.id("trips") },
-  handler: async (ctx, { tripId }): Promise<Doc<"tripStays">[]> => {
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<Doc<"tripStays">[]> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     return (
       await ctx.db
         .query("tripStays")
@@ -294,7 +313,7 @@ export const listStays = query({
 
 /** Insert a stay option (a search result or a manually-saved card). */
 export const saveStay = mutation({
-  args: {
+  args: { ...hubCredentials,
     tripId: v.id("trips"),
     name: v.string(),
     provider: v.optional(v.string()),
@@ -310,7 +329,8 @@ export const saveStay = mutation({
     saved: v.optional(v.boolean()),
     locked: v.optional(v.boolean()),
   },
-  handler: async (ctx, args): Promise<Id<"tripStays">> => {
+  handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"tripStays">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("priceGbp", args.priceGbp);
     assertFinite("lat", args.lat);
     assertFinite("lng", args.lng);
@@ -320,16 +340,18 @@ export const saveStay = mutation({
 
 /** Delete a single stay. */
 export const removeStay = mutation({
-  args: { stayId: v.id("tripStays") },
-  handler: async (ctx, { stayId }): Promise<void> => {
+  args: { ...hubCredentials, stayId: v.id("tripStays") },
+  handler: async (ctx, { stayId , vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(stayId);
   },
 });
 
 /** Toggle/set a stay's `saved` (shortlist) flag. */
 export const setStaySaved = mutation({
-  args: { stayId: v.id("tripStays"), saved: v.boolean() },
-  handler: async (ctx, { stayId, saved }): Promise<Id<"tripStays">> => {
+  args: { ...hubCredentials, stayId: v.id("tripStays"), saved: v.boolean() },
+  handler: async (ctx, { stayId, saved , vaultToken, vaultSession }): Promise<Id<"tripStays">> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.patch(stayId, { saved });
     return stayId;
   },

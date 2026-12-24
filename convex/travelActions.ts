@@ -22,7 +22,7 @@
  */
 
 import { v } from "convex/values";
-import { action } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { stayCacheKey, CACHE_TTL_MS } from "./travelCache";
@@ -442,6 +442,7 @@ export const planTrip = action({
   },
   handler: async (ctx, args): Promise<{ tripId: Id<"trips"> }> => {
     await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const apiKey = await getSecret(ctx, SECRET.anthropic);
     if (!apiKey) {
       throw new Error(
@@ -522,6 +523,8 @@ export const planTrip = action({
       tripId = args.tripId;
     } else {
       tripId = await ctx.runMutation(api.trips.create, {
+        vaultToken: args.vaultToken,
+        vaultSession: args.vaultSession,
         title: `${destCity}${titleDates}`,
         startDate,
         endDate,
@@ -539,12 +542,12 @@ export const planTrip = action({
       });
     }
 
-    await ctx.runMutation(api.trips.replaceItinerary, { tripId, days });
+    await ctx.runMutation(api.trips.replaceItinerary, { tripId, days, vaultToken: args.vaultToken, vaultSession: args.vaultSession });
 
     // Fire-and-forget: backfill real Google Places photos + website/maps links
     // onto the freshly-planned items. Scheduled (not awaited) so the plan returns
     // immediately and images/links land reactively as the enrichment completes.
-    await ctx.scheduler.runAfter(0, api.travelActions.enrichTripPlaces, {
+    await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, {
       tripId,
     });
 
@@ -566,17 +569,16 @@ export const planTrip = action({
 /** Item kinds that map to a physical place worth a photo + link. */
 const PLACE_KINDS = new Set(["place", "food", "stay", "activity"]);
 
-export const enrichTripPlaces = action({
-  args: { ...hubCredentials, tripId: v.id("trips"), limit: v.optional(v.number()) },
+export const enrichTripPlacesInternal = internalAction({
+  args: { tripId: v.id("trips"), limit: v.optional(v.number()) },
   handler: async (
     ctx,
-    { tripId, limit , vaultToken, vaultSession },
+    { tripId, limit },
   ): Promise<{ enriched: number; reason?: string }> => {
-    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken, vaultSession });
     const apiKey = await getSecret(ctx, SECRET.googlePlaces);
     if (!apiKey) return { enriched: 0, reason: "GOOGLE_PLACES_API_KEY absent" };
 
-    const full: any = await ctx.runQuery(api.trips.getFull, { tripId });
+    const full: any = await ctx.runQuery(internal.trips._getFullForTravel, { tripId });
     if (!full) return { enriched: 0, reason: "trip not found" };
 
     const destCity: string =
@@ -639,7 +641,7 @@ export const enrichTripPlaces = action({
         }
 
         if (patch.image !== undefined || patch.link !== undefined) {
-          await ctx.runMutation(api.trips.updateItem, {
+          await ctx.runMutation(internal.trips._updateItemForTravel, {
             itemId: it._id,
             patch,
           });
@@ -651,6 +653,15 @@ export const enrichTripPlaces = action({
     }
 
     return { enriched };
+  },
+});
+
+export const enrichTripPlaces = action({
+  args: { ...hubCredentials, tripId: v.id("trips"), limit: v.optional(v.number()) },
+  handler: async (ctx, { tripId, limit, vaultToken, vaultSession }): Promise<{ enriched: number; reason?: string }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken, vaultSession });
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken, vaultSession });
+    return await ctx.runAction(internal.travelActions.enrichTripPlacesInternal, { tripId, limit });
   },
 });
 
@@ -1033,6 +1044,7 @@ export const ingestBookingEmail = action({
     args,
   ): Promise<{ ok: boolean; kind?: string; summary?: string; reason?: string }> => {
     await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const llmKey = await getSecret(ctx, SECRET.openrouter);
     if (!llmKey) return { ok: false, reason: "OPENROUTER_API_KEY absent" };
     try {
@@ -1069,6 +1081,8 @@ export const ingestBookingEmail = action({
 
       if (b?.kind === "hotel" && str(b?.name)) {
         await ctx.runMutation(api.tripExtras.saveStay, {
+          vaultToken: args.vaultToken,
+          vaultSession: args.vaultSession,
           tripId: args.tripId,
           name: b.name,
           provider: str(b?.provider),
@@ -1087,6 +1101,8 @@ export const ingestBookingEmail = action({
       }
       if (b?.kind === "flight" && (str(b?.from) || str(b?.to))) {
         await ctx.runMutation(api.tripExtras.addFlight, {
+          vaultToken: args.vaultToken,
+          vaultSession: args.vaultSession,
           tripId: args.tripId,
           segments: [
             {

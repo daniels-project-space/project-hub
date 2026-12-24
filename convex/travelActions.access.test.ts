@@ -1,11 +1,11 @@
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { createVaultSession } from "../src/lib/vault-control";
 
 const modules = import.meta.glob("./**/*.*s");
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("travel provider action authorization", () => {
   it("rejects all anonymous provider actions before any external request", async () => {
@@ -60,9 +60,9 @@ describe("travel provider action authorization", () => {
     vi.stubEnv("VAULT_ROOT_TOKEN", rootToken);
     vi.stubEnv("VAULT_ACCESS_TOKEN", rootToken);
     const c = convexTest(schema, modules);
-    const reader = "r".repeat(40), revoked = "v".repeat(40), wildcard = "z".repeat(40), dataWriter = "d".repeat(40), travelReader = "t".repeat(40), travelWriter = "w".repeat(40);
+    const reader = "r".repeat(40), revoked = "v".repeat(40), wildcard = "z".repeat(40), dataWriter = "d".repeat(40), travelReader = "t".repeat(40), travelWriter = "w".repeat(40), combinedWriter = "c".repeat(40);
     await c.run(async (ctx) => {
-      for (const [name, token, services, canWrite, active] of [["reader", reader, ["project-hub-data"], false, true], ["revoked", revoked, ["project-hub-travel-actions"], true, false], ["wildcard", wildcard, ["*"], true, true], ["data-writer", dataWriter, ["project-hub-data"], true, true], ["travel-reader", travelReader, ["project-hub-travel-actions"], false, true], ["travel-writer", travelWriter, ["project-hub-travel-actions"], true, true]] as const) {
+      for (const [name, token, services, canWrite, active] of [["reader", reader, ["project-hub-data"], false, true], ["revoked", revoked, ["project-hub-travel-actions"], true, false], ["wildcard", wildcard, ["*"], true, true], ["data-writer", dataWriter, ["project-hub-data"], true, true], ["travel-reader", travelReader, ["project-hub-travel-actions"], false, true], ["travel-writer", travelWriter, ["project-hub-travel-actions"], true, true], ["combined-writer", combinedWriter, ["project-hub-travel-actions", "project-hub-data"], true, true]] as const) {
         await ctx.db.insert("vaultClients", { name, token, services: [...services], canWrite, active, createdAt: 1, updatedAt: 1 });
       }
     });
@@ -70,6 +70,95 @@ describe("travel provider action authorization", () => {
       await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken })).rejects.toThrow("Vault authentication required");
     }
     await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: reader, vaultSession: createVaultSession() })).rejects.toThrow("exactly one");
-    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: travelWriter })).rejects.toThrow("ANTHROPIC_API_KEY is not configured");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: travelWriter })).rejects.toThrow("Vault authentication required");
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken: combinedWriter })).rejects.toThrow("ANTHROPIC_API_KEY is not configured");
+  });
+
+  it("preflights data permission before a paid-capable planner call", async () => {
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const fetch = vi.fn(() => { throw new Error("External requests forbidden in fixture"); });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultToken = "w".repeat(40);
+    await c.run(async (ctx) => {
+      await ctx.db.insert("vaultClients", { name: "travel-only", token: vaultToken, services: ["project-hub-travel-actions"], canWrite: true, active: true, createdAt: 1, updatedAt: 1 });
+      await ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] });
+    });
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultToken })).rejects.toThrow("Vault authentication required");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not repeat a paid planner request when its response is lost", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const fetch = vi.fn(async () => { throw new Error("Synthetic response lost"); });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    await expect(c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultSession })).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves an owner-authorized synthetic plan and schedules enrichment without storing the session", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const vaultSession = createVaultSession();
+    const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.stringify(init)).not.toContain(vaultSession);
+      return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Fixture place" }] }] } }] });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules);
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const { tripId } = await c.action(api.travelActions.planTrip, { prompt: "Fixture", vaultSession });
+    const trip = await c.query(api.trips.getFull, { tripId, vaultSession });
+    expect(trip?.trip.destCity).toBe("Fixture");
+    expect(trip?.items).toHaveLength(1);
+    expect(JSON.stringify(trip)).not.toContain(vaultSession);
+    const jobs = await c.run(async (ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(jobs).toHaveLength(1);
+    expect(JSON.stringify(jobs)).not.toContain(vaultSession);
+    await c.finishAllScheduledFunctions(() => vi.runAllTimers());
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves a synthetic booking through the authorized action-to-data path", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const vaultSession = createVaultSession();
+    const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      expect(JSON.stringify(init)).not.toContain(vaultSession);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ kind: "hotel", name: "Fixture hotel", priceGbp: 12 }) } }] });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules);
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "openrouter", keyName: "OPENROUTER_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    expect((await c.action(api.travelActions.ingestBookingEmail, { tripId, text: "Synthetic email", vaultSession })).ok).toBe(true);
+    const stays = await c.query(api.tripExtras.listStays, { tripId, vaultSession });
+    expect(stays).toHaveLength(1);
+    expect(stays[0]).toMatchObject({ name: "Fixture hotel", priceGbp: 12, locked: true });
+    expect(JSON.stringify(stays)).not.toContain(vaultSession);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves internal scheduled enrichment without an owner credential", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const fetch = vi.fn(async () => Response.json({ candidates: [] }));
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", destCity: "Fixture city", vaultSession });
+    const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+    await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+    expect((await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId })).enriched).toBe(1);
+    expect((await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0].link).toContain("google.com/maps/search");
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

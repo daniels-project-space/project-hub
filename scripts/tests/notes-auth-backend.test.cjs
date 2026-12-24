@@ -126,7 +126,30 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     assert.equal((await client.query(anyApi.wealth.getWealth, {vaultSession})).totalGBP,42);
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
-    const trip = await client.mutation(anyApi.trips.create,{title:'Fixture'});
+    const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
+    const dayId = await client.mutation(anyApi.trips.addDay,{tripId:trip,dayIndex:0,vaultSession});
+    const itemId = await client.mutation(anyApi.trips.addItem,{tripId:trip,dayId,kind:'place',title:'Fixture',vaultSession});
+    const todoId = await client.mutation(anyApi.tripExtras.addTodo,{tripId:trip,text:'Fixture',vaultSession});
+    const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,city:'Fixture',vaultSession});
+    const flightId = await client.mutation(anyApi.tripExtras.addFlight,{tripId:trip,segments:[],vaultSession});
+    const stayId = await client.mutation(anyApi.tripExtras.saveStay,{tripId:trip,name:'Fixture',vaultSession});
+    for (const [fn,args] of [[anyApi.trips.list,{}],[anyApi.trips.getFull,{tripId:trip}],[anyApi.tripExtras.listTodos,{tripId:trip}],[anyApi.tripExtras.listLegs,{tripId:trip}],[anyApi.tripExtras.listFlights,{tripId:trip}],[anyApi.tripExtras.listStays,{tripId:trip}],[anyApi.travelCache.getCachedStays,{city:'Fixture',checkIn:'2030-01-01',checkOut:'2030-01-02'}]]) {
+      await assert.rejects(client.query(fn,args), /Vault authentication required/);
+    }
+    for (const [fn,args] of [
+      [anyApi.trips.create,{title:'Injected'}], [anyApi.trips.update,{tripId:trip,patch:{}}], [anyApi.trips.remove,{tripId:trip}],
+      [anyApi.trips.setActive,{tripId:trip}], [anyApi.trips.addDay,{tripId:trip,dayIndex:1}],
+      [anyApi.trips.addItem,{tripId:trip,dayId,kind:'place',title:'Injected'}], [anyApi.trips.updateItem,{itemId,patch:{}}],
+      [anyApi.trips.removeItem,{itemId}], [anyApi.trips.reorderItems,{dayId,orderedItemIds:[itemId]}],
+      [anyApi.trips.setItemStatus,{itemId,status:'done'}], [anyApi.trips.saveToCalendar,{tripId:trip}], [anyApi.trips.replaceItinerary,{tripId:trip,days:[]}],
+      [anyApi.tripExtras.addTodo,{tripId:trip,text:'Injected'}], [anyApi.tripExtras.toggleTodo,{todoId}], [anyApi.tripExtras.removeTodo,{todoId}],
+      [anyApi.tripExtras.reorderTodos,{tripId:trip,orderedIds:[todoId]}], [anyApi.tripExtras.addLeg,{tripId:trip,city:'Injected'}],
+      [anyApi.tripExtras.updateLeg,{legId,patch:{}}], [anyApi.tripExtras.removeLeg,{legId}], [anyApi.tripExtras.reorderLegs,{tripId:trip,orderedIds:[legId]}],
+      [anyApi.tripExtras.addFlight,{tripId:trip,segments:[]}], [anyApi.tripExtras.updateFlight,{flightId,segments:[]}], [anyApi.tripExtras.removeFlight,{flightId}],
+      [anyApi.tripExtras.setStayLocked,{stayId,locked:true}], [anyApi.tripExtras.saveStay,{tripId:trip,name:'Injected'}],
+      [anyApi.tripExtras.removeStay,{stayId}], [anyApi.tripExtras.setStaySaved,{stayId,saved:true}],
+    ]) await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
+    assert.equal((await client.query(anyApi.trips.getFull,{tripId:trip,vaultSession})).trip.title,'Fixture');
     const date = {checkIn:'2030-01-01',checkOut:'2030-01-02'};
     for (const [fn,args] of [
       [anyApi.travelActions.planTrip,{prompt:'Fixture'}], [anyApi.travelActions.enrichTripPlaces,{tripId:trip}],

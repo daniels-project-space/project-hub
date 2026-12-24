@@ -6,6 +6,7 @@
  */
 import { v } from "convex/values";
 import { internalQuery, internalMutation, query } from "./_generated/server";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
 
 export const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6h — hotel prices are stable enough for planning
 
@@ -49,8 +50,9 @@ export const _putStayCache = internalMutation({
  * null on a cold cache so the caller knows to fetch live.
  */
 export const getCachedStays = query({
-  args: { city: v.string(), checkIn: v.string(), checkOut: v.string(), adults: v.optional(v.number()) },
+  args: { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()), city: v.string(), checkIn: v.string(), checkOut: v.string(), adults: v.optional(v.number()) },
   handler: async (ctx, args) => {
+    await requireHubDataAccess(ctx, { vaultToken: args.vaultToken, vaultSession: args.vaultSession }, false);
     const key = stayCacheKey(args.city, args.checkIn, args.checkOut, args.adults ?? 1);
     const row = await ctx.db
       .query("stayCache")

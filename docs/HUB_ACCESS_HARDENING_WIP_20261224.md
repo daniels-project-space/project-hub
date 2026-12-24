@@ -44,6 +44,15 @@ explicit `project-hub-travel-actions` write capability before reading provider
 keys or doing work. A generic vault scope, wildcard-only scope, and Hub-data
 scope alone do not authorize provider actions. The nested stay-offer lookup
 forwards its caller's credential internally; fixture tests verify the session
-does not reach the provider request. Travel data functions are still exposed
-and later guards must preserve authorized action-to-data calls without silently
-granting provider or data privileges. Existing workers have not been migrated.
+does not reach the provider request. The 33 trip/extra functions and cached-stay
+query also check Hub-data access; credential fields are stripped before storing
+records. The planner, place enrichment and booking parser check both action and
+data capabilities before paid-capable work. Scheduled enrichment uses internal
+handlers without persisting an owner session. Existing workers and browser
+clients have not been migrated; scheduled-job revocation behavior needs review.
+
+One travel action regression intentionally fails: the existing planner sends a
+second AI request after an ambiguous lost response. Durable request identity,
+receipt reconciliation and manual retry behavior remain unresolved; do not
+release or simply assume the first request was not accepted. The test uses
+mocked fetch and must run network-isolated. No actual provider call occurred.
