@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { internalQuery, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 type VaultCredentials = { vaultToken?: string };
@@ -295,6 +295,28 @@ export async function requireExplicitHubDataCapability(
   ) return;
   throw new Error("Vault authentication required");
 }
+
+export async function requireHubDataAccess(
+  ctx: any, credentials: { vaultToken?: string; vaultSession?: string }, write: boolean,
+): Promise<void> {
+  if (credentials.vaultToken !== undefined && credentials.vaultSession !== undefined) {
+    throw new Error("Provide exactly one Hub credential");
+  }
+  if (credentials.vaultSession !== undefined) {
+    await requireProjectHubVaultSession(credentials.vaultSession);
+  } else {
+    await requireExplicitHubDataCapability(ctx, { vaultToken: credentials.vaultToken }, write);
+  }
+}
+
+/** Action runtimes cannot access the database directly; authorize before work. */
+export const authorizeHubDataWrite = internalQuery({
+  args: { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) },
+  handler: async (ctx, credentials) => {
+    await requireHubDataAccess(ctx, credentials, true);
+    return true;
+  },
+});
 
 export async function requireVaultRead(
   ctx: any,

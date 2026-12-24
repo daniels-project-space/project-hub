@@ -286,7 +286,7 @@ async function coinbaseBalances(
  * refreshCrypto — READ-ONLY balances from Coinbase + Binance, priced via
  * CoinGecko (FX fallback for stablecoins), upserts source:"auto" crypto assets.
  */
-export const refreshCrypto = action({
+export const refreshCryptoInternal = internalAction({
   args: {},
   handler: async (ctx): Promise<{ updated: number; errors: string[] }> => {
     const errors: string[] = [];
@@ -440,7 +440,7 @@ export const refreshCrypto = action({
  * gold (spot £/oz × qty), cash (balance × FX), property/inventory (direct GBP).
  * Writes priceCache for stock symbols + XAU. Resilient per-asset.
  */
-export const refreshPrices = action({
+export const refreshPricesInternal = internalAction({
   args: {},
   handler: async (ctx): Promise<{ updated: number; errors: string[] }> => {
     const errors: string[] = [];
@@ -590,11 +590,11 @@ export const refreshPrices = action({
 });
 
 /** refreshAll — crypto then prices. Manual-refresh button + daily snapshot. */
-export const refreshAll = action({
+export const refreshAllInternal = internalAction({
   args: {},
   handler: async (ctx): Promise<{ crypto: any; prices: any }> => {
-    const cryptoRes = await ctx.runAction(api.wealthActions.refreshCrypto, {});
-    const pricesRes = await ctx.runAction(api.wealthActions.refreshPrices, {});
+    const cryptoRes = await ctx.runAction(internal.wealthActions.refreshCryptoInternal, {});
+    const pricesRes = await ctx.runAction(internal.wealthActions.refreshPricesInternal, {});
     return { crypto: cryptoRes, prices: pricesRes };
   },
 });
@@ -619,7 +619,7 @@ export const refreshAll = action({
  * URL can change). Does NOT modify rental-manager-v2 (read-only HTTP query).
  * Resilient: a failed fetch keeps the previously cached figure (no clobber).
  */
-export const pollRentalRevenue = action({
+export const pollRentalRevenueInternal = internalAction({
   args: {},
   handler: async (
     ctx,
@@ -678,7 +678,7 @@ export const pollRentalRevenueCron = internalAction({
   args: {},
   handler: async (ctx): Promise<void> => {
     try {
-      await ctx.runAction(api.wealthActions.pollRentalRevenue, {});
+      await ctx.runAction(internal.wealthActions.pollRentalRevenueInternal, {});
     } catch (e) {
       console.warn("wealth.pollRentalRevenueCron failed", e);
     }
@@ -694,7 +694,7 @@ export const pollRentalRevenueCron = internalAction({
  * URL from vault (`convex/NEXT_PUBLIC_CONVEX_URL_MUSIC_HOUSE`) — never
  * hardcoded. Read-only against music-house. Failed fetch keeps the cache.
  */
-export const pollMusicIncome = action({
+export const pollMusicIncomeInternal = internalAction({
   args: {},
   handler: async (
     ctx,
@@ -766,7 +766,7 @@ export const pollMusicIncomeCron = internalAction({
   args: {},
   handler: async (ctx): Promise<void> => {
     try {
-      await ctx.runAction(api.wealthActions.pollMusicIncome, {});
+      await ctx.runAction(internal.wealthActions.pollMusicIncomeInternal, {});
     } catch (e) {
       console.warn("wealth.pollMusicIncomeCron failed", e);
     }
@@ -782,7 +782,7 @@ export const snapshot = internalAction({
   args: {},
   handler: async (ctx): Promise<{ totalGBP: number }> => {
     try {
-      await ctx.runAction(api.wealthActions.refreshAll, {});
+      await ctx.runAction(internal.wealthActions.refreshAllInternal, {});
     } catch (e) {
       console.warn("wealth.snapshot: refresh failed, snapshotting cached values", e);
     }
@@ -792,7 +792,7 @@ export const snapshot = internalAction({
     // Persist GBP→USD onto the daily snapshot too (best-effort; additive).
     let usdPerGbp: number | null = null;
     try {
-      usdPerGbp = await ctx.runAction(api.wealthActions.persistFx, {});
+      usdPerGbp = await ctx.runAction(internal.wealthActions.persistFxInternal, {});
     } catch (e) {
       console.warn("wealth.snapshot: FX persist failed", e);
     }
@@ -807,7 +807,7 @@ export const snapshot = internalAction({
  * Returns the rate (USD per 1 GBP) or null if the source was unavailable
  * (resilient: never clobbers a previously-stored rate with nothing).
  */
-export const persistFx = action({
+export const persistFxInternal = internalAction({
   args: {},
   handler: async (ctx): Promise<number | null> => {
     const rate = await gbpToUsd();
@@ -836,7 +836,7 @@ export const refreshLive = internalAction({
   args: {},
   handler: async (ctx): Promise<{ totalGBP: number; usdPerGbp: number | null }> => {
     try {
-      await ctx.runAction(api.wealthActions.refreshAll, {});
+      await ctx.runAction(internal.wealthActions.refreshAllInternal, {});
     } catch (e) {
       console.warn("wealth.refreshLive: refresh failed, using cached values", e);
     }
@@ -845,7 +845,7 @@ export const refreshLive = internalAction({
     // reading the (now MANUAL) marginPositions table directly. No fetch needed.
     let usdPerGbp: number | null = null;
     try {
-      usdPerGbp = await ctx.runAction(api.wealthActions.persistFx, {});
+      usdPerGbp = await ctx.runAction(internal.wealthActions.persistFxInternal, {});
     } catch (e) {
       console.warn("wealth.refreshLive: FX persist failed", e);
     }
@@ -862,5 +862,57 @@ export const refreshLive = internalAction({
       console.warn("wealth.refreshLive: alert check failed", e);
     }
     return live;
+  },
+});
+
+// Public entry points authorize before invoking the same internal operations
+// used by scheduled jobs. No owner credential is forwarded to the job itself.
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
+
+export const refreshCrypto = action({
+  args: hubCredentials,
+  handler: async (ctx, auth): Promise<{ updated: number; errors: string[] }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, auth);
+    return await ctx.runAction(internal.wealthActions.refreshCryptoInternal, {});
+  },
+});
+
+export const refreshPrices = action({
+  args: hubCredentials,
+  handler: async (ctx, auth): Promise<{ updated: number; errors: string[] }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, auth);
+    return await ctx.runAction(internal.wealthActions.refreshPricesInternal, {});
+  },
+});
+
+export const refreshAll = action({
+  args: hubCredentials,
+  handler: async (ctx, auth): Promise<{ crypto: any; prices: any }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, auth);
+    return await ctx.runAction(internal.wealthActions.refreshAllInternal, {});
+  },
+});
+
+export const pollRentalRevenue = action({
+  args: hubCredentials,
+  handler: async (ctx, auth): Promise<{ monthRevenueGbp: number | null; monthLabel: string | null; targetGbp: number | null; error?: string }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, auth);
+    return await ctx.runAction(internal.wealthActions.pollRentalRevenueInternal, {});
+  },
+});
+
+export const pollMusicIncome = action({
+  args: hubCredentials,
+  handler: async (ctx, auth): Promise<{ streamsTotal: number | null; balanceUsd: number | null; balanceGbp: number | null; error?: string }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, auth);
+    return await ctx.runAction(internal.wealthActions.pollMusicIncomeInternal, {});
+  },
+});
+
+export const persistFx = action({
+  args: hubCredentials,
+  handler: async (ctx, auth): Promise<number | null> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, auth);
+    return await ctx.runAction(internal.wealthActions.persistFxInternal, {});
   },
 });

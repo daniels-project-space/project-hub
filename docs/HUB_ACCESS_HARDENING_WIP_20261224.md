@@ -29,9 +29,11 @@ remain separate. Existing client grants have not been independently reviewed
 and legitimate workers have not been migrated. Review whether finer domain
 scopes are needed and provision only authorized clients before release.
 
-`convex/wealthActions.access.test.ts` contains two intentionally failing
-regressions for anonymous `refreshCrypto` and `refreshAll`: both currently
-return rather than reject, and the aggregate path attempts mocked external
-fetches. Run only in a network-isolated environment; its fetch is also stubbed.
-No live provider or account is involved. Fix all public and scheduled entry
-paths together before treating these tests or this branch as release-ready.
+The wealth action prototype protects all six public refresh/poll/FX actions
+and routes scheduled operations through internal actions without forwarding an
+owner credential. Network-isolated tests cover anonymous denial, explicit
+worker and owner access, and scheduled paths using stubbed external requests;
+the disposable backend also checks the public action boundary. The wealth
+queries and mutations remain unprotected, including `removeAsset`, which the
+internal crypto refresh invokes; their shared lifecycle must be fixed before
+release. No live provider or account is involved in these tests.

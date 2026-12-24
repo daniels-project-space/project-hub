@@ -20,7 +20,7 @@ async function freePort() {
   return port;
 }
 
-test('all note, widget, event, expense and settings entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
+test('data and wealth-action entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notes-auth-'));
   const name = `hub-notes-${crypto.randomBytes(8).toString('hex')}`;
   const secret = crypto.randomBytes(32).toString('hex');
@@ -34,7 +34,7 @@ test('all note, widget, event, expense and settings entry paths require a scoped
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -103,6 +103,10 @@ test('all note, widget, event, expense and settings entry paths require a scoped
     assert.deepEqual(await client.query(anyApi.settings.all,{vaultSession}),{fixture:'original'});
     await client.mutation(anyApi.settings.set,{key:'fixture',value:'updated',vaultSession});
     assert.deepEqual(await client.query(anyApi.settings.all,{vaultSession}),{fixture:'updated'});
+    for (const fn of [anyApi.wealthActions.refreshCrypto, anyApi.wealthActions.refreshPrices, anyApi.wealthActions.refreshAll, anyApi.wealthActions.pollRentalRevenue, anyApi.wealthActions.pollMusicIncome, anyApi.wealthActions.persistFx]) {
+      await assert.rejects(client.action(fn, {}), /Vault authentication required/);
+    }
+    assert.equal((await client.action(anyApi.wealthActions.refreshCrypto, {vaultSession})).updated,0);
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});
