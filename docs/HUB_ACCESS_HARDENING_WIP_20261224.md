@@ -138,3 +138,23 @@ crash between storing and recording ownership, is not implemented. Do not
 blindly delete a file after an uncertain mutation result: a successful earlier
 write or another reference could still use it. File-URL access and retention
 also need review under the Hub's private-data model.
+
+Separate SDK/photo qualification WIP: this checkout pins Convex 1.48.0 and
+convex-test 0.0.67 because the original locked SDK 1.37.0 does not expose
+`storage.store` in mutations. Photos up to 8 MiB use transactional storage in
+the guarded place-enrichment mutation, so a concurrent owner image does not
+leave a new file behind. Original bytes and MIME type are retained. The 8 MiB
+threshold leaves argument-encoding headroom under Convex's documented 16 MiB
+function-argument and mutation-file limits; it is not an image-quality setting.
+Larger photos retain the previous action-storage behavior and can still be left
+unused after a race or crash. Do not treat this partial solution as release-ready
+or assume a bound on provider photo size. The SDK upgrade, frontend auth migration,
+provider compatibility, promotion safety, file access and lifetime, and the
+large-file cleanup path need qualification before deployment.
+
+A network-isolated synthetic fixture with the newer SDK and disposable local
+Convex backend stored and read back 8 MiB with a matching SHA-256, and rolled
+back both a file and row on a synthetic failed mutation. App-level synthetic
+tests checked exact bytes at 8 MiB and 8 MiB + 1 and preserved concurrent owner
+edits; no real provider or production data was involved. These tests do not
+prove the live provider's runtime or compatibility with all deployments.

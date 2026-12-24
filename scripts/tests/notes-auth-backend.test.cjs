@@ -60,6 +60,10 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       export const applyPlace = action({ args: { tripId: v.id('trips'), itemId: v.id('tripItems') }, handler: async (ctx, { tripId, itemId }) => {
         return await ctx.runMutation(internal.trips._applyPlaceEnrichment, { tripId, itemId, expected: { title: 'Fixture', kind: 'place', destCity: '' }, patch: { link: 'https://provider.example/place' } });
       }});
+      export const applyPhoto = action({ args: { tripId: v.id('trips'), itemId: v.id('tripItems'), bytes: v.bytes() }, handler: async (ctx, { tripId, itemId, bytes }) => {
+        return await ctx.runMutation(internal.trips._applyPlaceEnrichment, { tripId, itemId, expected: { title: 'Fixture', kind: 'place', destCity: '' }, patch: {}, photo: { bytes, contentType: 'image/png' } });
+      }});
+      export const fileCount = query({ args: {}, handler: async (ctx) => (await ctx.db.system.query('_storage').collect()).length });
     `);
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.copyFileSync(path.join(root, 'convex/lib/plannerShapes.ts'), path.join(dir, 'convex/lib/plannerShapes.ts'));
@@ -212,6 +216,19 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: true });
     await client.mutation(anyApi.trips.updateItem, { itemId, patch: { title: 'Changed', link: '' }, vaultSession });
     assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: false });
+    await client.mutation(anyApi.trips.updateItem, { itemId, patch: { title: 'Fixture', image: 'https://owner.example/image' }, vaultSession });
+    const syntheticPhoto = Buffer.alloc(8 * 1024 * 1024, 0x5a);
+    const photoBytes = syntheticPhoto.buffer.slice(syntheticPhoto.byteOffset, syntheticPhoto.byteOffset + syntheticPhoto.byteLength);
+    assert.deepEqual(await client.action(anyApi.plannerFixture.applyPhoto, { tripId: trip, itemId, bytes: photoBytes }), { applied: false });
+    assert.equal(await client.query(anyApi.plannerFixture.fileCount, {}), 0);
+    await client.mutation(anyApi.trips.updateItem, { itemId, patch: { image: '' }, vaultSession });
+    assert.deepEqual(await client.action(anyApi.plannerFixture.applyPhoto, { tripId: trip, itemId, bytes: photoBytes }), { applied: true });
+    const photoUrl = (await client.query(anyApi.trips.getFull, { tripId: trip, vaultSession })).items[0].image;
+    const photoResponse = await fetch(photoUrl);
+    assert.equal(photoResponse.status, 200);
+    const actualPhoto = Buffer.from(await photoResponse.arrayBuffer());
+    assert.equal(crypto.createHash('sha256').update(actualPhoto).digest('hex'), crypto.createHash('sha256').update(syntheticPhoto).digest('hex'));
+    assert.equal(await client.query(anyApi.plannerFixture.fileCount, {}), 1);
     const todoId = await client.mutation(anyApi.tripExtras.addTodo,{tripId:trip,text:'Fixture',vaultSession});
     const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,city:'Fixture',vaultSession});
     const flightId = await client.mutation(anyApi.tripExtras.addFlight,{tripId:trip,segments:[],vaultSession});

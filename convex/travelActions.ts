@@ -566,6 +566,9 @@ export const planTrip = action({
 
 /** Item kinds that map to a physical place worth a photo + link. */
 const PLACE_KINDS = new Set(["place", "food", "stay", "activity"]);
+// Leave space for argument encoding below the 16 MiB function limit. Larger
+// photos keep the existing action-storage path with unchanged bytes.
+const MAX_ATOMIC_PLACE_PHOTO_BYTES = 8 * 1024 * 1024;
 
 export const enrichTripPlacesInternal = internalAction({
   args: { tripId: v.id("trips"), limit: v.optional(v.number()) },
@@ -595,6 +598,7 @@ export const enrichTripPlacesInternal = internalAction({
 
       const query = [title, it.address || destCity].filter(Boolean).join(", ");
       const patch: { image?: string; link?: string } = {};
+      let photo: { bytes: ArrayBuffer; contentType: string } | undefined;
 
       try {
         // 1) Resolve the place id.
@@ -627,9 +631,13 @@ export const enrichTripPlacesInternal = internalAction({
               );
               if (photoRes.ok) {
                 const blob = await photoRes.blob();
-                const storageId = await ctx.storage.store(blob);
-                const url = await ctx.storage.getUrl(storageId);
-                if (url) patch.image = url;
+                if (blob.size <= MAX_ATOMIC_PLACE_PHOTO_BYTES) {
+                  photo = { bytes: await blob.arrayBuffer(), contentType: blob.type };
+                } else {
+                  const storageId = await ctx.storage.store(blob);
+                  const url = await ctx.storage.getUrl(storageId);
+                  if (url) patch.image = url;
+                }
               }
             }
           }
@@ -638,12 +646,13 @@ export const enrichTripPlacesInternal = internalAction({
           patch.link = mapsSearchUrl(query);
         }
 
-        if (patch.image !== undefined || patch.link !== undefined) {
+        if (patch.image !== undefined || patch.link !== undefined || photo !== undefined) {
           const result = await ctx.runMutation(internal.trips._applyPlaceEnrichment, {
             tripId,
             itemId: it._id,
             expected: { title: it.title, kind: it.kind, address: it.address, destCity },
             patch,
+            photo,
           });
           if (result.applied) enriched += 1;
         }

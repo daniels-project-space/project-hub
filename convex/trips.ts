@@ -356,14 +356,20 @@ export const _applyPlaceEnrichment = internalMutation({
     tripId: v.id("trips"), itemId: v.id("tripItems"),
     expected: v.object({ title: v.string(), kind: v.string(), address: v.optional(v.string()), destCity: v.string() }),
     patch: v.object({ image: v.optional(v.string()), link: v.optional(v.string()) }),
+    photo: v.optional(v.object({ bytes: v.bytes(), contentType: v.string() })),
   },
-  handler: async (ctx, { tripId, itemId, expected, patch }) => {
+  handler: async (ctx, { tripId, itemId, expected, patch, photo }) => {
     const item = await ctx.db.get(itemId);
     const trip = await ctx.db.get(tripId);
     if (!item || !trip || item.tripId !== tripId || item.title !== expected.title || item.kind !== expected.kind ||
         item.address !== expected.address || (trip.destCity ?? "") !== expected.destCity) return { applied: false };
     const changes: { image?: string; link?: string } = {};
-    if (!item.image && patch.image) changes.image = patch.image;
+    if (!item.image && photo) {
+      const storageId = await ctx.storage.store(new Blob([photo.bytes], { type: photo.contentType }));
+      const url = await ctx.storage.getUrl(storageId);
+      if (!url) throw new Error("Unable to resolve stored place photo");
+      changes.image = url;
+    } else if (!item.image && patch.image) changes.image = patch.image;
     if (!item.link && patch.link) changes.link = patch.link;
     if (!changes.image && !changes.link) return { applied: false };
     await ctx.db.patch(itemId, changes);
