@@ -20,7 +20,7 @@ async function freePort() {
   return port;
 }
 
-test('all note, widget and event entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
+test('all note, widget, event and expense entry paths require a scoped credential on an isolated backend', { timeout: 120000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notes-auth-'));
   const name = `hub-notes-${crypto.randomBytes(8).toString('hex')}`;
   const secret = crypto.randomBytes(32).toString('hex');
@@ -34,7 +34,7 @@ test('all note, widget and event entry paths require a scoped credential on an i
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -89,6 +89,14 @@ test('all note, widget and event entry paths require a scoped credential on an i
     assert.equal((await client.query(anyApi.events.list,{vaultSession}))[0].title,'Synthetic event');
     await client.mutation(anyApi.events.update,{id:event,title:'Updated',vaultSession});
     await client.mutation(anyApi.events.remove,{id:event,vaultSession});
+    const expense = await client.mutation(anyApi.expenses.add,{name:'Synthetic expense',amountGBP:1,vaultSession});
+    await assert.rejects(client.query(anyApi.expenses.list, {}), /Vault authentication required/);
+    for (const [fn,args] of [[anyApi.expenses.add,{name:'Injected',amountGBP:2}],[anyApi.expenses.create,{name:'Injected',amountGBP:2}],[anyApi.expenses.update,{id:expense,amountGBP:3}],[anyApi.expenses.remove,{id:expense}],[anyApi.expenses.seedFromV1,{items:[{name:'Injected',amount:3}]}]]) {
+      await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
+    }
+    assert.equal((await client.query(anyApi.expenses.list,{vaultSession}))[0].amountGBP,1);
+    await client.mutation(anyApi.expenses.update,{id:expense,amountGBP:2,vaultSession});
+    await client.mutation(anyApi.expenses.remove,{id:expense,vaultSession});
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

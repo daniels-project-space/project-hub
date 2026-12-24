@@ -1,5 +1,8 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const credentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 /** Reject non-finite numeric inputs (NaN/Infinity) before they reach the DB.
  *  Mirrors the guard in convex/todos.ts so callers get a clear error, not a 500. */
@@ -13,8 +16,9 @@ function assertFinite(name: string, value: number | undefined): void {
 // Queries
 // ---------------------------------------------------------------------------
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: credentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     return await ctx.db
       .query("expenses")
       .withIndex("by_createdAt")
@@ -28,6 +32,7 @@ export const list = query({
 // ---------------------------------------------------------------------------
 export const add = mutation({
   args: {
+    ...credentials,
     name: v.string(),
     amountGBP: v.number(),
     category: v.optional(v.string()),
@@ -35,7 +40,8 @@ export const add = mutation({
     dueDay: v.optional(v.number()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { name, amountGBP, category, recurring, dueDay, ownerId }) => {
+  handler: async (ctx, { name, amountGBP, category, recurring, dueDay, ownerId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("amountGBP", amountGBP);
     assertFinite("dueDay", dueDay);
     return await ctx.db.insert("expenses", {
@@ -55,6 +61,7 @@ export const create = add;
 
 export const update = mutation({
   args: {
+    ...credentials,
     id: v.id("expenses"),
     name: v.optional(v.string()),
     amountGBP: v.optional(v.number()),
@@ -63,7 +70,8 @@ export const update = mutation({
     dueDay: v.optional(v.number()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { id, amountGBP, dueDay, ...rest }) => {
+  handler: async (ctx, { id, amountGBP, dueDay, vaultToken, vaultSession, ...rest }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("amountGBP", amountGBP);
     assertFinite("dueDay", dueDay);
     const patch: Record<string, unknown> = {};
@@ -76,8 +84,9 @@ export const update = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("expenses") },
-  handler: async (ctx, { id }) => {
+  args: { ...credentials, id: v.id("expenses") },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(id);
   },
 });
@@ -93,6 +102,7 @@ export const remove = mutation({
 // (Pass the real home_expenses_v1 array from /home/ubuntu/project-hub/data/hub-kv.json.)
 export const seedFromV1 = mutation({
   args: {
+    ...credentials,
     items: v.array(
       v.object({
         name: v.string(),
@@ -101,7 +111,8 @@ export const seedFromV1 = mutation({
       }),
     ),
   },
-  handler: async (ctx, { items }) => {
+  handler: async (ctx, { items, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const existing = await ctx.db.query("expenses").collect();
     const seen = new Set(existing.map((e) => `${e.name}::${e.createdAt}`));
     let inserted = 0;
