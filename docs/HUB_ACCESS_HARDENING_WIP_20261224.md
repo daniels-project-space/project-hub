@@ -3,11 +3,11 @@
 This branch is not releaseable. The live Convex deployment has public notes,
 events, expenses, wealth, settings, widgets and travel functions without owner
 checks. The backend experiment adds vault authorization to all five notes entry
-paths, all nine widget entry paths, all five event paths and all six expense
-paths including aliases and the migration, with isolated unit and
+paths, all nine widget entry paths, all five event paths, all six expense
+paths including aliases and the migration, and both settings paths, with isolated unit and
 disposable-backend tests. It does not yet protect the other data paths.
 
-The existing notes, calendar and expenses widgets, dashboard and site search subscribe directly to Convex without
+The existing notes, calendar and expenses widgets, dashboard, settings and site search subscribe directly to Convex without
 credentials. They are intentionally not switched to a polling-only facade or
 given the HttpOnly vault session: doing either without a reviewed replacement
 would change live-update behavior or expose a general vault credential. The
