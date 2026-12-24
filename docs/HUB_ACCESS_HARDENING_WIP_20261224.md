@@ -38,3 +38,12 @@ the disposable backend also checks the public action, read and mutation boundari
 Internal refresh cleanup uses a shared internal-only mutation; synthetic provider
 responses verify stale-asset cleanup. The separately token-authenticated bridge
 ingest remains on its existing contract. No live provider or account is involved.
+
+Fourteen public travel provider actions now check the owner session or an
+explicit `project-hub-travel-actions` write capability before reading provider
+keys or doing work. A generic vault scope, wildcard-only scope, and Hub-data
+scope alone do not authorize provider actions. The nested stay-offer lookup
+forwards its caller's credential internally; fixture tests verify the session
+does not reach the provider request. Travel data functions are still exposed
+and later guards must preserve authorized action-to-data calls without silently
+granting provider or data privileges. Existing workers have not been migrated.

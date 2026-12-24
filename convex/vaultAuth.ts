@@ -296,6 +296,15 @@ export async function requireExplicitHubDataCapability(
   throw new Error("Vault authentication required");
 }
 
+/** Provider actions require an explicit capability separate from Hub data. */
+async function requireExplicitTravelActionCapability(ctx: any, credentials: VaultCredentials): Promise<void> {
+  if (constantTimeEqual(credentials.vaultToken, process.env.VAULT_ROOT_TOKEN)) return;
+  const client = await findClient(ctx, credentials.vaultToken);
+  if (client?.active && !isPrivateCreationAssetV2ClientRecord(client) &&
+      client.services.includes("project-hub-travel-actions") && client.canWrite) return;
+  throw new Error("Vault authentication required");
+}
+
 export async function requireHubDataAccess(
   ctx: any, credentials: { vaultToken?: string; vaultSession?: string }, write: boolean,
 ): Promise<void> {
@@ -314,6 +323,18 @@ export const authorizeHubDataWrite = internalQuery({
   args: { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) },
   handler: async (ctx, credentials) => {
     await requireHubDataAccess(ctx, credentials, true);
+    return true;
+  },
+});
+
+export const authorizeTravelAction = internalQuery({
+  args: { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) },
+  handler: async (ctx, credentials) => {
+    if (credentials.vaultToken !== undefined && credentials.vaultSession !== undefined) {
+      throw new Error("Provide exactly one Hub credential");
+    }
+    if (credentials.vaultSession !== undefined) await requireProjectHubVaultSession(credentials.vaultSession);
+    else await requireExplicitTravelActionCapability(ctx, { vaultToken: credentials.vaultToken });
     return true;
   },
 });

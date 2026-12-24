@@ -34,7 +34,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'travelActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -51,6 +51,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     const cli = path.join(root, 'node_modules/.bin/convex');
     run(cli, ['dev','--once','--typecheck','disable','--codegen','disable'], env);
     run(cli, ['env','set','VAULT_ROOT_TOKEN',rootToken], env);
+    run(cli, ['env','set','VAULT_ACCESS_TOKEN',rootToken], env);
     run(cli, ['env','set','PROJECT_HUB_VAULT_SESSION_SECRET',sessionSecret], env);
     const client = new ConvexHttpClient(url);
     const id = await client.mutation(anyApi.notes.add, { text:'Synthetic note', vaultToken:rootToken });
@@ -125,6 +126,22 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     assert.equal((await client.query(anyApi.wealth.getWealth, {vaultSession})).totalGBP,42);
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
+    const trip = await client.mutation(anyApi.trips.create,{title:'Fixture'});
+    const date = {checkIn:'2030-01-01',checkOut:'2030-01-02'};
+    for (const [fn,args] of [
+      [anyApi.travelActions.planTrip,{prompt:'Fixture'}], [anyApi.travelActions.enrichTripPlaces,{tripId:trip}],
+      [anyApi.travelActions.routeLeg,{fromLat:0,fromLng:0,toLat:1,toLng:1,mode:'car'}],
+      [anyApi.travelActions.ppHotels,{city:'Fixture',...date}], [anyApi.travelActions.apifyHotels,{site:'fixture',city:'Fixture',...date}],
+      [anyApi.travelActions.ingestBookingEmail,{tripId:trip,text:'Fixture'}], [anyApi.travelActions.searchStays,{query:'Fixture',...date}],
+      [anyApi.travelActions.resolveStayByName,{name:'Fixture',city:'Fixture',...date}],
+      [anyApi.travelActions.resolveStayOffers,{propertyToken:'fixture',query:'Fixture',...date}],
+      [anyApi.travelActions.resolveStayLink,{propertyToken:'fixture',query:'Fixture',...date}],
+      [anyApi.travelActions.groundFares,{from:'A',to:'B',kind:'ground'}],
+      [anyApi.travelActions.providerDeals,{city:'Fixture',domain:'example.invalid',provider:'Fixture'}],
+      [anyApi.travelActions.searchFlights,{origin:'AAA',destination:'BBB',outboundDate:'2030-01-01'}],
+      [anyApi.travelActions.flightStatus,{flightNo:'XX1'}],
+    ]) await assert.rejects(client.action(fn,args), /Vault authentication required/);
+    await assert.rejects(client.action(anyApi.travelActions.planTrip,{prompt:'Fixture',vaultSession}), /ANTHROPIC_API_KEY is not configured/);
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

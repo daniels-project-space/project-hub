@@ -27,6 +27,8 @@ import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { stayCacheKey, CACHE_TTL_MS } from "./travelCache";
 
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
+
 // ─── config ──────────────────────────────────────────────────────────────────
 
 /** Swap to a stronger model (e.g. "claude-opus-4-6") by changing this constant. */
@@ -427,7 +429,7 @@ function toReplaceDays(it: Itinerary) {
 }
 
 export const planTrip = action({
-  args: {
+  args: { ...hubCredentials,
     prompt: v.string(),
     budgetGbp: v.optional(v.number()),
     originCity: v.optional(v.string()),
@@ -439,6 +441,7 @@ export const planTrip = action({
     endDate: v.optional(v.string()), // ISO YYYY-MM-DD
   },
   handler: async (ctx, args): Promise<{ tripId: Id<"trips"> }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const apiKey = await getSecret(ctx, SECRET.anthropic);
     if (!apiKey) {
       throw new Error(
@@ -564,11 +567,12 @@ export const planTrip = action({
 const PLACE_KINDS = new Set(["place", "food", "stay", "activity"]);
 
 export const enrichTripPlaces = action({
-  args: { tripId: v.id("trips"), limit: v.optional(v.number()) },
+  args: { ...hubCredentials, tripId: v.id("trips"), limit: v.optional(v.number()) },
   handler: async (
     ctx,
-    { tripId, limit },
+    { tripId, limit , vaultToken, vaultSession },
   ): Promise<{ enriched: number; reason?: string }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken, vaultSession });
     const apiKey = await getSecret(ctx, SECRET.googlePlaces);
     if (!apiKey) return { enriched: 0, reason: "GOOGLE_PLACES_API_KEY absent" };
 
@@ -682,7 +686,7 @@ function directionsParams(mode: string): { mode: string; transitMode?: string } 
 }
 
 export const routeLeg = action({
-  args: {
+  args: { ...hubCredentials,
     fromLat: v.number(),
     fromLng: v.number(),
     toLat: v.number(),
@@ -690,6 +694,7 @@ export const routeLeg = action({
     mode: v.string(), // "car" | "train" | "bus"
   },
   handler: async (ctx, args): Promise<RouteResult> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const apiKey = await getSecret(ctx, SECRET.googlePlaces);
     if (!apiKey) return { available: false, reason: "GOOGLE_PLACES_API_KEY absent" };
 
@@ -809,7 +814,7 @@ function bookingDeepLink(
  * back cleanly when the bridge is down (caller then uses searchStays).
  */
 export const ppHotels = action({
-  args: {
+  args: { ...hubCredentials,
     city: v.string(),
     checkIn: v.string(),
     checkOut: v.string(),
@@ -821,6 +826,7 @@ export const ppHotels = action({
     ctx,
     args,
   ): Promise<{ available: boolean; reason?: string; options: StayOption[]; cached?: boolean }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     // Cache-first for the default aggregate search (skip for site-specific ones).
     const cacheable = !args.site || args.site === "hotel-goat";
     const cacheKey = stayCacheKey(args.city, args.checkIn, args.checkOut, args.adults ?? 1);
@@ -934,7 +940,7 @@ const APIFY_ACTOR: Record<string, string> = {
 };
 
 export const apifyHotels = action({
-  args: {
+  args: { ...hubCredentials,
     site: v.string(), // "expedia" | "hotels"
     city: v.string(),
     checkIn: v.string(),
@@ -945,6 +951,7 @@ export const apifyHotels = action({
     ctx,
     args,
   ): Promise<{ available: boolean; reason?: string; options: StayOption[] }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const token = await getSecret(ctx, SECRET.apify);
     const actor = APIFY_ACTOR[args.site];
     if (!token) return { available: false, reason: "apify token absent", options: [] };
@@ -1020,11 +1027,12 @@ export const apifyHotels = action({
  * or a Gmail poller all feed the same parser.
  */
 export const ingestBookingEmail = action({
-  args: { tripId: v.id("trips"), text: v.string() },
+  args: { ...hubCredentials, tripId: v.id("trips"), text: v.string() },
   handler: async (
     ctx,
     args,
   ): Promise<{ ok: boolean; kind?: string; summary?: string; reason?: string }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const llmKey = await getSecret(ctx, SECRET.openrouter);
     if (!llmKey) return { ok: false, reason: "OPENROUTER_API_KEY absent" };
     try {
@@ -1106,7 +1114,7 @@ export const ingestBookingEmail = action({
 });
 
 export const searchStays = action({
-  args: {
+  args: { ...hubCredentials,
     query: v.string(),
     checkIn: v.string(),
     checkOut: v.string(),
@@ -1125,6 +1133,7 @@ export const searchStays = action({
     ctx,
     args,
   ): Promise<{ available: boolean; reason?: string; options: StayOption[]; nextPageToken?: string }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const key = await getSecret(ctx, SECRET.serpapi);
     if (!key) return { available: false, reason: "SERPAPI_KEY absent", options: [] };
     const adults = args.adults && args.adults > 0 ? Math.floor(args.adults) : 1;
@@ -1232,7 +1241,7 @@ export const searchStays = action({
  * with free-breakfast/cancellation perks). Powers the informative overlay.
  */
 export const resolveStayByName = action({
-  args: {
+  args: { ...hubCredentials,
     name: v.string(),
     city: v.string(),
     checkIn: v.string(),
@@ -1260,6 +1269,7 @@ export const resolveStayByName = action({
       perks: string[];
     }[];
   }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const key = await getSecret(ctx, SECRET.serpapi);
     if (!key) return { available: false, reason: "SERPAPI_KEY absent", amenities: [], images: [], offers: [] };
     const adults = args.adults && args.adults > 0 ? Math.floor(args.adults) : 1;
@@ -1291,6 +1301,8 @@ export const resolveStayByName = action({
         return { available: images.length > 0, amenities, images, offers: [] };
       }
       return await ctx.runAction(api.travelActions.resolveStayOffers, {
+        vaultToken: args.vaultToken,
+        vaultSession: args.vaultSession,
         propertyToken: token,
         query: `${args.name} ${args.city}`,
         checkIn: args.checkIn,
@@ -1304,7 +1316,7 @@ export const resolveStayByName = action({
 });
 
 export const resolveStayOffers = action({
-  args: {
+  args: { ...hubCredentials,
     propertyToken: v.string(),
     query: v.string(),
     checkIn: v.string(),
@@ -1332,6 +1344,7 @@ export const resolveStayOffers = action({
       perks: string[];
     }[];
   }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const key = await getSecret(ctx, SECRET.serpapi);
     if (!key)
       return { available: false, reason: "SERPAPI_KEY absent", amenities: [], images: [], offers: [] };
@@ -1435,7 +1448,7 @@ export const resolveStayOffers = action({
 // hotel's own site / first OTA link. Falls back to null so the caller can use the
 // Booking.com search deep-link.
 export const resolveStayLink = action({
-  args: {
+  args: { ...hubCredentials,
     propertyToken: v.string(),
     query: v.string(),
     checkIn: v.string(),
@@ -1446,6 +1459,7 @@ export const resolveStayLink = action({
     ctx,
     args,
   ): Promise<{ url: string | null; source: string | null }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const key = await getSecret(ctx, SECRET.serpapi);
     if (!key) return { url: null, source: null };
     const adults = args.adults && args.adults > 0 ? Math.floor(args.adults) : 2;
@@ -1558,7 +1572,7 @@ function flightsDeepLink(
  * ~1 serpapi credit + ~1k DeepSeek tokens per lookup, on demand only.
  */
 export const groundFares = action({
-  args: {
+  args: { ...hubCredentials,
     from: v.string(),
     to: v.string(),
     kind: v.string(), // "ground" (train/bus/shuttle) | "taxi"
@@ -1571,6 +1585,7 @@ export const groundFares = action({
     reason?: string;
     offers: { label: string; price: string; priceGbp?: number; source?: string; link?: string }[];
   }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const serpKey = await getSecret(ctx, SECRET.serpapi);
     if (!serpKey) return { available: false, reason: "SERPAPI_KEY absent", offers: [] };
     const q =
@@ -1662,7 +1677,7 @@ export const groundFares = action({
  * links INTO that site. 1 serpapi credit + ~1k tokens, on demand per rail.
  */
 export const providerDeals = action({
-  args: {
+  args: { ...hubCredentials,
     city: v.string(),
     domain: v.string(), // e.g. "expedia.co.uk"
     provider: v.string(), // display name
@@ -1677,6 +1692,7 @@ export const providerDeals = action({
     reason?: string;
     deals: { name: string; price?: string; priceGbp?: number; link?: string; note?: string }[];
   }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const serpKey = await getSecret(ctx, SECRET.serpapi);
     if (!serpKey) return { available: false, reason: "SERPAPI_KEY absent", deals: [] };
     const params = new URLSearchParams({
@@ -1763,7 +1779,7 @@ export const providerDeals = action({
 });
 
 export const searchFlights = action({
-  args: {
+  args: { ...hubCredentials,
     origin: v.string(),
     destination: v.string(),
     outboundDate: v.string(),
@@ -1776,6 +1792,7 @@ export const searchFlights = action({
     ctx,
     args,
   ): Promise<{ available: boolean; reason?: string; options: FlightOption[] }> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     const key = await getSecret(ctx, SECRET.serpapi);
     if (!key) return { available: false, reason: "SERPAPI_KEY absent", options: [] };
     const adults = args.adults && args.adults > 0 ? Math.floor(args.adults) : 1;
@@ -1881,11 +1898,12 @@ function mapEndpoint(node: any): FlightEndpoint {
 }
 
 export const flightStatus = action({
-  args: {
+  args: { ...hubCredentials,
     flightNo: v.string(),
     date: v.optional(v.string()),
   },
-  handler: async (ctx, { flightNo, date }): Promise<FlightStatusResult> => {
+  handler: async (ctx, { flightNo, date , vaultToken, vaultSession }): Promise<FlightStatusResult> => {
+    await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken, vaultSession });
     // Try the dedicated AeroDataBox slot, then the generic RapidAPI key.
     const apiKey =
       (await getSecret(ctx, SECRET.aerodatabox)) ??
