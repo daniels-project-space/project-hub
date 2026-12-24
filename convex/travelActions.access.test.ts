@@ -113,7 +113,7 @@ describe("travel provider action authorization", () => {
     const c = convexTest(schema, modules), vaultSession = createVaultSession();
     await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
     const args = { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession };
-    await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("Synthetic response lost");
+    await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("Planner response could not be confirmed");
     await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("unresolved");
     await expect(c.action(api.travelActions.planTrip, { ...args, prompt: "Different request" })).rejects.toThrow("different request");
     expect(fetch).toHaveBeenCalledTimes(1);

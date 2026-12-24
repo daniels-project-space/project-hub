@@ -19,6 +19,27 @@ const calls = [
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("travel provider error confidentiality", () => {
+  it.each(["network", "provider response", "invalid response"])("does not disclose planner details on a %s failure or resend an unresolved request", async (failure) => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const fetch = vi.fn(async () => {
+      if (failure === "network") throw new Error(`synthetic planner network failure ${secret}`);
+      if (failure === "provider response") return new Response(`synthetic provider body ${secret}`, { status: 502 });
+      return new Response(`not-json ${secret}`, { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: secret, scopes: [], aliases: [], sourceFiles: [] }));
+    const args = { prompt: "Fixture", operationId: "synthetic-planner-error-0001", vaultSession };
+    let message = "";
+    try { await c.action(api.travelActions.planTrip, args); } catch (error) { message = String(error); }
+    expect(message).toMatch(/planner.*(confirm|review)/i);
+    expect(message).not.toContain(secret);
+    await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("unresolved");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it.each(calls)("does not disclose the key in %s network failures", async (_label, fn, args) => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));

@@ -358,24 +358,28 @@ async function callPlanner(
     messages: [{ role: "user", content: userPrompt }],
   };
 
-  const res = await fetch(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": ANTHROPIC_VERSION,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(
-      `Anthropic planner request failed: ${res.status} ${res.statusText} ${detail.slice(0, 300)}`,
-    );
+  const uncertain = "Planner response could not be confirmed. Review the existing request before trying again.";
+  let res: Response;
+  try {
+    res = await fetch(ANTHROPIC_URL, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(uncertain);
   }
 
-  const json: any = await res.json();
+  if (!res.ok) {
+    throw new Error(uncertain);
+  }
+
+  let json: any;
+  try { json = await res.json(); } catch { throw new Error(uncertain); }
   const toolUse = Array.isArray(json?.content)
     ? json.content.find(
         (b: any) => b?.type === "tool_use" && b?.name === "emit_itinerary",
