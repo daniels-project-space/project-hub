@@ -10,8 +10,8 @@ The existing notes widget and site search subscribe directly to Convex without
 credentials. They are intentionally not switched to a polling-only facade or
 given the HttpOnly vault session: doing either without a reviewed replacement
 would change live-update behavior or expose a general vault credential. The
-current TypeScript check therefore fails at those two callers, and legacy CRUD
-tests that omit credentials must be migrated alongside the callers. An authenticated
+current TypeScript check therefore fails at those two callers. The legacy CRUD
+tests use the owner session and pass; separate tests exercise anonymous denial. An authenticated
 real-time contract and its expiry, logout, reconnect, scoped worker, cost and
 cross-tab behavior still need to be designed, implemented and tested end to end.
 

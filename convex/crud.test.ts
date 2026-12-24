@@ -27,15 +27,15 @@ function rawT() {
 function t() {
   const c = rawT();
   const vaultSession = createVaultSession();
-  const isTodoFunction = (reference: AnyFunctionReference) => getFunctionName(reference).startsWith("todos:");
+  const isPrivateFunction = (reference: AnyFunctionReference) => /^(todos|notes):/.test(getFunctionName(reference));
   return {
     query: (reference: AnyFunctionReference, args: Record<string, unknown>) => c.query(
       reference as never,
-      isTodoFunction(reference) ? { ...args, vaultSession } : args,
+      isPrivateFunction(reference) ? { ...args, vaultSession } : args,
     ),
     mutation: (reference: AnyFunctionReference, args: Record<string, unknown>) => c.mutation(
       reference as never,
-      isTodoFunction(reference) ? { ...args, vaultSession } : args,
+      isPrivateFunction(reference) ? { ...args, vaultSession } : args,
     ),
   };
 }
