@@ -97,7 +97,7 @@ async function renderPage(renderUrl: string, renderToken: string, url: string): 
     });
     const body: any = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(`render-service ${res.status}: ${String(body?.error ?? "").slice(0, 160)}`);
+      throw new Error(`render-service returned HTTP ${res.status}`);
     }
     return {
       text: typeof body?.text === "string" ? body.text : "",
@@ -202,8 +202,8 @@ export const providerDealsLive = action({
     let rendered: Rendered;
     try {
       rendered = await renderPage(renderUrl, renderToken, url);
-    } catch (e) {
-      return { available: false, reason: `render failed: ${e instanceof Error ? e.message : String(e)}`, deals: [] };
+    } catch {
+      return { available: false, reason: "The page rendering service could not complete the request.", deals: [] };
     }
     if (!rendered.text.trim()) return { available: true, deals: [] };
     if (BOT_WALL.test(rendered.text.slice(0, 1200))) {
@@ -265,8 +265,8 @@ export const providerDealsLive = action({
           };
         });
       return { available: true, deals };
-    } catch (e) {
-      return { available: false, reason: `extraction failed: ${e instanceof Error ? e.message : String(e)}`, deals: [] };
+    } catch {
+      return { available: false, reason: "The rendered page could not be processed.", deals: [] };
     }
   },
 });

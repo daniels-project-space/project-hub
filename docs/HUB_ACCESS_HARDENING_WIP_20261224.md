@@ -138,3 +138,6 @@ crash between storing and recording ownership, is not implemented. Do not
 blindly delete a file after an uncertain mutation result: a successful earlier
 write or another reference could still use it. File-URL access and retention
 also need review under the Hub's private-data model.
+# Rendered-deal provider errors
+
+Synthetic tests reproduced provider response and thrown-network errors appearing verbatim in `providerDealsLive` results. The WIP replaces them with fixed contextual errors, including the extraction path, and removes provider error bodies from the render helper's exception. These tests use mock credentials and mocked fetch; this does not prove whether any real credential appeared in production errors. The WIP remains unqualified and undeployed with the existing authentication, transport, and deployment blockers.
