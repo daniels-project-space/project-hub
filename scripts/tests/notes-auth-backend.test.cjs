@@ -34,7 +34,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'renderActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'todos.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'renderActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -180,6 +180,12 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await assert.rejects(client.mutation(anyApi.projects.upsert,{slug:'fixture',name:'Fixture',status:'wip'}), /Vault authentication required/);
     await client.mutation(anyApi.projects.upsert,{slug:'fixture',name:'Fixture',status:'wip',vaultSession});
     assert.equal((await client.query(anyApi.projects.getBySlug,{slug:'fixture',vaultSession})).name,'Fixture');
+    const wildcardToken = crypto.randomBytes(32).toString('hex');
+    await client.mutation(anyApi.vaultAuth.upsertClient,{rootToken,name:'wildcard-fixture',token:wildcardToken,services:['*'],canWrite:true});
+    await assert.rejects(client.query(anyApi.todos.list,{vaultToken:wildcardToken}), /Vault authentication required/);
+    await assert.rejects(client.mutation(anyApi.todos.create,{text:'Injected',vaultToken:wildcardToken}), /Vault authentication required/);
+    const todo = await client.mutation(anyApi.todos.create,{text:'Fixture',vaultSession});
+    assert.equal((await client.query(anyApi.todos.list,{vaultSession}))[0]._id,todo);
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

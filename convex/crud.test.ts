@@ -187,7 +187,7 @@ describe("todos CRUD + reorder + round-trip", () => {
       rootToken: ROOT_TOKEN,
       name: "project-hub-worker",
       token: PROJECT_HUB_TOKEN,
-      services: ["project-hub"],
+      services: ["project-hub-data"],
       canWrite: true,
     });
     const serverId = await c.mutation(api.todos.add, { vaultToken: PROJECT_HUB_TOKEN, text: "server-access" });

@@ -1,17 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import {
-  requireProjectHubVaultSession,
-  requireVaultRead,
-  requireVaultWrite,
-} from "./vaultAuth";
-
-const PROJECT_HUB_SERVICE = "project-hub";
-
-type TodoCredentials = {
-  vaultToken?: string;
-  vaultSession?: string;
-};
+import { requireHubDataAccess as requireTodoAccess } from "./lib/hubDataAuth";
 
 /**
  * Todos are private Project Hub data. The browser never receives a durable
@@ -20,25 +9,6 @@ type TodoCredentials = {
  * unauthenticated compatibility path here; Convex functions are publicly
  * callable even when their only current UI caller is the Hub.
  */
-async function requireTodoAccess(
-  ctx: Parameters<typeof requireVaultRead>[0],
-  { vaultToken, vaultSession }: TodoCredentials,
-  write: boolean,
-): Promise<void> {
-  if (vaultToken !== undefined && vaultSession !== undefined) {
-    throw new Error("Provide exactly one todo credential");
-  }
-  if (vaultSession !== undefined) {
-    await requireProjectHubVaultSession(vaultSession);
-    return;
-  }
-  if (write) {
-    await requireVaultWrite(ctx, { vaultToken }, [PROJECT_HUB_SERVICE]);
-    return;
-  }
-  await requireVaultRead(ctx, { vaultToken }, PROJECT_HUB_SERVICE);
-}
-
 /** Reject non-finite numeric inputs (NaN/Infinity) before they reach the DB.
  *  The real Convex deployment rejects non-finite f64 at serialization time;
  *  this guards the app layer so callers get a clear error instead of a 500. */

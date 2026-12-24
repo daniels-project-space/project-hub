@@ -74,6 +74,8 @@ describe("private notes authorization", () => {
     for (const vaultToken of [generic, wildcard]) {
       await expect(c.query(api.notes.list, { vaultToken })).rejects.toThrow("Vault authentication required");
       await expect(c.mutation(api.notes.add, { text: "Denied", vaultToken })).rejects.toThrow("Vault authentication required");
+      await expect(c.query(api.todos.list, { vaultToken })).rejects.toThrow("Vault authentication required");
+      await expect(c.mutation(api.todos.create, { text: "Denied", vaultToken })).rejects.toThrow("Vault authentication required");
     }
   });
 });

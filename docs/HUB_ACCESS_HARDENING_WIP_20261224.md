@@ -34,6 +34,9 @@ wildcard-only vault client is denied. Root administration and owner sessions
 remain separate. Existing client grants have not been independently reviewed
 and legitimate workers have not been migrated. Review whether finer domain
 scopes are needed and provision only authorized clients before release.
+The existing to-do guard now uses this same capability in the WIP; the current
+owner-only server route continues to use its owner session. Generic vault clients
+that previously used the old to-do scope need explicit migration.
 
 The wealth prototype protects all eight public financial-data reads, twelve
 manual/import mutation paths, and all six public refresh/poll/FX actions
