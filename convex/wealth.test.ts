@@ -1,7 +1,11 @@
 import { convexTest } from "convex-test";
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
+
+const ROOT_TOKEN = "r".repeat(40);
+beforeEach(() => vi.stubEnv("VAULT_ROOT_TOKEN", ROOT_TOKEN));
+afterEach(() => vi.unstubAllEnvs());
 
 // Include _generated so convex-test findModulesRoot can locate the root.
 const modules = import.meta.glob("./**/*.*s");
@@ -12,7 +16,7 @@ function t() {
 describe("wealth.getWealth aggregation", () => {
   it("empty DB returns zeroed shape, not a crash", async () => {
     const c = t();
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.totalGBP).toBe(0);
     expect(w.byCategory).toEqual({});
     expect(w.oldestPricedAt).toBeNull();
@@ -30,7 +34,7 @@ describe("wealth.getWealth aggregation", () => {
     await c.mutation(api.wealth.upsertAsset, {
       category: "cash", label: "GBP cash", lastValueGBP: 250,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.totalGBP).toBe(1750);
     expect(w.assetCount).toBe(3);
     expect(w.byCategory.crypto.total).toBe(1500);
@@ -44,7 +48,7 @@ describe("wealth.getWealth aggregation", () => {
     await c.mutation(api.wealth.upsertAsset, {
       category: "gold", label: "priced", lastValueGBP: 300,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.totalGBP).toBe(300);
     const unpriced = w.byCategory.gold.assets.find((a: any) => a.label === "unpriced");
     expect(unpriced.lastValueGBP).toBeNull();
@@ -66,7 +70,7 @@ describe("wealth.getWealth aggregation", () => {
     });
     // an unpriced asset must NOT drag oldestPricedAt
     await c.mutation(api.wealth.upsertAsset, { category: "gold", label: "noprice" });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.oldestPricedAt).toBe(1000);
     expect(w.totalGBP).toBe(300);
   });
@@ -81,7 +85,7 @@ describe("manual upsertAsset / removeAsset", () => {
     await c.mutation(api.wealth.upsertAsset, {
       id, category: "property", label: "Flat", lastValueGBP: 210000,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.assetCount).toBe(1);
     expect(w.totalGBP).toBe(210000);
   });
@@ -91,7 +95,7 @@ describe("manual upsertAsset / removeAsset", () => {
     await c.mutation(api.wealth.upsertAsset, {
       category: "cash", label: "wallet", lastValueGBP: 40,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     const a = w.byCategory.cash.assets[0];
     expect(a.currency).toBe("GBP");
     expect(a.source).toBe("manual");
@@ -103,7 +107,7 @@ describe("manual upsertAsset / removeAsset", () => {
       category: "stocks", label: "AAPL", lastValueGBP: 999,
     });
     await c.mutation(api.wealth.removeAsset, { id });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.assetCount).toBe(0);
     expect(w.totalGBP).toBe(0);
   });
@@ -113,7 +117,7 @@ describe("manual upsertAsset / removeAsset", () => {
     await c.mutation(api.wealth.upsertAsset, {
       category: "inventory", label: "whale", lastValueGBP: 1e15,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.totalGBP).toBe(1e15);
   });
 
@@ -121,7 +125,7 @@ describe("manual upsertAsset / removeAsset", () => {
     const c = t();
     await c.mutation(api.wealth.upsertAsset, { category: "cash", label: "pos", lastValueGBP: 100 });
     await c.mutation(api.wealth.upsertAsset, { category: "cash", label: "neg", lastValueGBP: -30 });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.totalGBP).toBe(70);
   });
 });
@@ -134,7 +138,7 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
       category: "crypto", label: "BTC", currency: "GBP",
       newValueGBP: 50000, pricedAt: 1234,
     });
-    let w = await c.query(api.wealth.getWealth, {});
+    let w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     let btc = w.byCategory.crypto.assets.find((a: any) => a.label === "BTC");
     expect(btc.lastValueGBP).toBe(50000);
     expect(btc.lastPricedAt).toBe(1234);
@@ -144,7 +148,7 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
       category: "crypto", label: "BTC", currency: "GBP",
       quantity: 1.5, // metadata updates fine, but value must persist
     });
-    w = await c.query(api.wealth.getWealth, {});
+    w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     btc = w.byCategory.crypto.assets.find((a: any) => a.label === "BTC");
     expect(btc.lastValueGBP).toBe(50000); // PRESERVED
     expect(btc.lastPricedAt).toBe(1234);  // PRESERVED
@@ -156,7 +160,7 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
     await c.mutation(internal.wealth._upsertAutoAsset, {
       category: "stocks", label: "TSLA", currency: "GBP",
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     const tsla = w.byCategory.stocks.assets.find((a: any) => a.label === "TSLA");
     expect(tsla.lastValueGBP).toBeNull();
     expect(tsla.lastPricedAt).toBeNull();
@@ -172,7 +176,7 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
       category: "crypto", label: "ETH", currency: "GBP",
       newValueGBP: 999, pricedAt: 2,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     const eth = w.byCategory.crypto.assets.find((a: any) => a.label === "ETH");
     expect(eth.lastValueGBP).toBe(999);
     expect(eth.lastPricedAt).toBe(2);
@@ -190,7 +194,7 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
     await c.mutation(internal.wealth._upsertAutoAsset, {
       category: "crypto", label: "BTC", currency: "GBP", newValueGBP: 30, pricedAt: 6,
     });
-    const w = await c.query(api.wealth.getWealth, {});
+    const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.byCategory.crypto.assets).toHaveLength(2); // 1 manual + 1 auto
     expect(w.totalGBP).toBe(40); // 10 manual + 30 auto (auto updated in place)
   });

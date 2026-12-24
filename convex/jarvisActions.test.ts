@@ -77,6 +77,7 @@ describe("Jarvis bounded Hub action façade", () => {
     const completedId = await c.mutation(api.todos.add, { vaultToken: ROOT_TOKEN, text: "Old task" });
     await c.mutation(api.todos.update, { vaultToken: ROOT_TOKEN, id: completedId, done: true });
     await c.mutation(api.widgets.upsert, {
+      vaultToken: ROOT_TOKEN,
       type: "travel",
       position: 0,
       enabled: true,

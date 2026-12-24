@@ -107,6 +107,10 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       await assert.rejects(client.action(fn, {}), /Vault authentication required/);
     }
     assert.equal((await client.action(anyApi.wealthActions.refreshCrypto, {vaultSession})).updated,0);
+    for (const fn of [anyApi.wealth.getFxRate, anyApi.wealth.getWealth, anyApi.wealth.getLivePrices, anyApi.wealth.getMarginPositions, anyApi.wealth.getRentalRevenue, anyApi.wealth.getAiIncome, anyApi.wealth.getHistory, anyApi.wealth.getSavingsCheckin]) {
+      await assert.rejects(client.query(fn, {}), /Vault authentication required/);
+    }
+    assert.equal((await client.query(anyApi.wealth.getWealth, {vaultSession})).totalGBP,0);
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

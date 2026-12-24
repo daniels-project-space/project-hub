@@ -22,6 +22,9 @@ import {
   query,
   type QueryCtx,
 } from "./_generated/server";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 const GBP = "GBP";
 
@@ -772,8 +775,9 @@ export const _recordLive = internalMutation({
 
 // Latest persisted GBP→USD rate (USD per 1 GBP), or null if never fetched.
 export const getFxRate = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const row = await ctx.db
       .query("fxRates")
       .withIndex("by_pair", (q) => q.eq("base", "GBP").eq("quote", "USD"))
@@ -921,14 +925,18 @@ export async function readWealth(ctx: QueryCtx) {
 }
 
 export const getWealth = query({
-  args: {},
-  handler: readWealth,
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
+    return await readWealth(ctx);
+  },
 });
 
 /** getLivePrices — key holdings + spot from priceCache (live-prices card). */
 export const getLivePrices = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const rows = await ctx.db.query("priceCache").collect();
     return rows
       .map((r) => ({ symbol: r.symbol, gbp: r.gbp, ts: r.ts }))
@@ -942,8 +950,9 @@ export const getLivePrices = query({
  * equity (GBP, the figure rolled into net worth). Empty array → UI empty-state.
  */
 export const getMarginPositions = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const rows = await ctx.db.query("marginPositions").collect();
     let totalUPnlGbp = 0;
     let totalUPnlUsd = 0;
@@ -990,8 +999,9 @@ export const getMarginPositions = query({
  * (Phase 16). Returns null until the first poll populates the cache doc.
  */
 export const getRentalRevenue = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const row = await ctx.db
       .query("rentalRevenue")
       .withIndex("by_source", (q) => q.eq("source", "rmv2"))
@@ -1013,8 +1023,9 @@ export const getRentalRevenue = query({
  * parsed every-2-days time series for the widget graph.
  */
 export const getAiIncome = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const row = await ctx.db
       .query("aiIncome")
       .withIndex("by_source", (q) => q.eq("source", "music-house"))
@@ -1042,8 +1053,9 @@ export const getAiIncome = query({
  * range: "1W" | "1M" | "3M" | "1Y" (defaults to 1M).
  */
 export const getHistory = query({
-  args: { range: v.optional(v.string()) },
-  handler: async (ctx, { range }) => {
+  args: { ...hubCredentials, range: v.optional(v.string()) },
+  handler: async (ctx, { range, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     const now = Date.now();
     const day = 86_400_000;
     const windows: Record<string, number> = {
@@ -1665,8 +1677,9 @@ export const bankMonthlyCashflow = internalMutation({
 
 /** Widget state for the monthly Revolut check-in banner. */
 export const getSavingsCheckin = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const now = new Date();
     const monthKey = now.toISOString().slice(0, 7);
     const lastCheckin = await readSettingStr(ctx, CHECKIN_MONTH_KEY);
