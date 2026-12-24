@@ -13,6 +13,7 @@
 import { internalAction, internalMutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
 
 // deepseek-v4-flash pinned to trusted providers — SiliconFlow's fp8 quant corrupts
 // JSON output (see rental-manager-v2 DeepSeek quirks).
@@ -46,8 +47,9 @@ function deMojibake(s: string): string {
 }
 
 export const latest = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) },
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     return await ctx.db.query("dailyIdeas").order("desc").first();
   },
 });

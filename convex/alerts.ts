@@ -23,6 +23,9 @@ import {
   internalMutation,
   internalQuery,
 } from "./_generated/server";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 // price_target cooldown (aria used 24h for price_target). Once an alert fires we
 // don't re-stamp until this elapses — prevents flapping around the threshold.
@@ -34,8 +37,9 @@ const COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 /** All alerts, newest first (the widget lists active + recently-triggered). */
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const rows = await ctx.db.query("alerts").collect();
     return rows.sort((a, b) => b.createdAt - a.createdAt);
   },
@@ -43,6 +47,7 @@ export const list = query({
 
 export const add = mutation({
   args: {
+    ...hubCredentials,
     symbol: v.string(),
     kind: v.union(v.literal("above"), v.literal("below")),
     threshold: v.number(),
@@ -50,6 +55,7 @@ export const add = mutation({
     ownerId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await requireHubDataAccess(ctx, args, true);
     if (!Number.isFinite(args.threshold)) {
       throw new Error("threshold must be a finite number");
     }
@@ -68,12 +74,14 @@ export const add = mutation({
 /** Toggle active, edit threshold/kind, or clear the last-triggered stamp. */
 export const update = mutation({
   args: {
+    ...hubCredentials,
     id: v.id("alerts"),
     active: v.optional(v.boolean()),
     threshold: v.optional(v.number()),
     kind: v.optional(v.union(v.literal("above"), v.literal("below"))),
   },
-  handler: async (ctx, { id, active, threshold, kind }) => {
+  handler: async (ctx, { id, active, threshold, kind, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const patch: Record<string, unknown> = {};
     if (active !== undefined) patch.active = active;
     if (threshold !== undefined) {
@@ -87,8 +95,9 @@ export const update = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("alerts") },
-  handler: async (ctx, { id }) => {
+  args: { ...hubCredentials, id: v.id("alerts") },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(id);
   },
 });

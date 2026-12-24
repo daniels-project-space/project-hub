@@ -34,7 +34,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
   };
   try {
     fs.mkdirSync(path.join(dir, 'convex', 'lib'), { recursive: true });
-    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'travelActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
+    for (const file of ['notes.ts', 'widgets.ts', 'events.ts', 'expenses.ts', 'settings.ts', 'projects.ts', 'wealth.ts', 'wealthActions.ts', 'alerts.ts', 'hunts.ts', 'huntActions.ts', 'ideas.ts', 'travelActions.ts', 'travelCache.ts', 'trips.ts', 'tripExtras.ts', 'secrets.ts', 'vaultAuth.ts', 'schema.ts']) fs.copyFileSync(path.join(root, 'convex', file), path.join(dir, 'convex', file));
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
@@ -165,6 +165,20 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       [anyApi.travelActions.flightStatus,{flightNo:'XX1'}],
     ]) await assert.rejects(client.action(fn,args), /Vault authentication required/);
     await assert.rejects(client.action(anyApi.travelActions.planTrip,{prompt:'Fixture',vaultSession}), /ANTHROPIC_API_KEY is not configured/);
+    const hunt = await client.mutation(anyApi.hunts.add,{query:'Fixture',vaultSession});
+    const alert = await client.mutation(anyApi.alerts.add,{symbol:'TEST',kind:'above',threshold:1,vaultSession});
+    for (const fn of [anyApi.hunts.list, anyApi.alerts.list, anyApi.ideas.latest]) await assert.rejects(client.query(fn,{}), /Vault authentication required/);
+    for (const [fn,args] of [[anyApi.hunts.add,{query:'Injected'}],[anyApi.hunts.update,{id:hunt,active:false}],[anyApi.hunts.remove,{id:hunt}],[anyApi.alerts.add,{symbol:'TEST',kind:'above',threshold:1}],[anyApi.alerts.update,{id:alert,active:false}],[anyApi.alerts.remove,{id:alert}]]) {
+      await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
+    }
+    await assert.rejects(client.action(anyApi.hunts.runNow,{id:hunt}), /Vault authentication required/);
+    await client.mutation(anyApi.hunts.update,{id:hunt,active:false,vaultSession});
+    assert.deepEqual(await client.action(anyApi.hunts.runNow,{id:hunt,vaultSession}),{skipped:true});
+    await assert.rejects(client.query(anyApi.projects.list,{}), /Vault authentication required/);
+    await assert.rejects(client.query(anyApi.projects.getBySlug,{slug:'fixture'}), /Vault authentication required/);
+    await assert.rejects(client.mutation(anyApi.projects.upsert,{slug:'fixture',name:'Fixture',status:'wip'}), /Vault authentication required/);
+    await client.mutation(anyApi.projects.upsert,{slug:'fixture',name:'Fixture',status:'wip',vaultSession});
+    assert.equal((await client.query(anyApi.projects.getBySlug,{slug:'fixture',vaultSession})).name,'Fixture');
   } finally {
     if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit',resolve)); }
     fs.rmSync(dir,{recursive:true,force:true});

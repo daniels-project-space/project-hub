@@ -1,6 +1,8 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { requireProjectHubVaultSession, requireVaultWrite } from "./vaultAuth";
+import { requireHubDataAccess } from "./lib/hubDataAuth";
+
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 function validateProjectLinks(vercelUrl?: string, accessInfoUrl?: string) {
   if (vercelUrl !== undefined) {
@@ -31,15 +33,17 @@ function validateProjectLinks(vercelUrl?: string, accessInfoUrl?: string) {
 }
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     return await ctx.db.query("projects").collect();
   },
 });
 
 export const getBySlug = query({
-  args: { slug: v.string() },
-  handler: async (ctx, { slug }) => {
+  args: { ...hubCredentials, slug: v.string() },
+  handler: async (ctx, { slug, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
     return await ctx.db
       .query("projects")
       .withIndex("by_slug", (q) => q.eq("slug", slug))
@@ -60,14 +64,7 @@ export const upsert = mutation({
     vaultSession: v.optional(v.string()),
   },
   handler: async (ctx, { vaultToken, vaultSession, ...args }) => {
-    if (vaultToken !== undefined && vaultSession !== undefined) {
-      throw new Error("Provide exactly one project credential");
-    }
-    if (vaultSession !== undefined) {
-      await requireProjectHubVaultSession(vaultSession);
-    } else {
-      await requireVaultWrite(ctx, { vaultToken }, ["project-hub"]);
-    }
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     validateProjectLinks(args.vercelUrl, args.accessInfoUrl);
     const existing = await ctx.db
       .query("projects")

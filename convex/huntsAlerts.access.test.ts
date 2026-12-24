@@ -1,0 +1,53 @@
+import { convexTest } from "convex-test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+import { createVaultSession } from "../src/lib/vault-control";
+
+const modules = import.meta.glob("./**/*.*s");
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+describe("hunt and alert authorization", () => {
+  it("rejects anonymous data access and paid-capable hunt entry points", async () => {
+    const fetch = vi.fn(() => { throw new Error("External requests forbidden in fixture"); });
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules);
+    const { hunt, alert } = await c.run(async (ctx) => ({
+      hunt: await ctx.db.insert("hunts", { query: "Fixture", active: true, createdAt: 1 }),
+      alert: await ctx.db.insert("alerts", { symbol: "TEST", kind: "above", threshold: 1, active: true, createdAt: 1 }),
+    }));
+    for (const fn of [api.hunts.list, api.alerts.list, api.ideas.latest]) await expect(c.query(fn, {})).rejects.toThrow("Vault authentication required");
+    for (const [fn, args] of [[api.hunts.add, { query: "Injected" }], [api.hunts.update, { id: hunt, active: false }], [api.hunts.remove, { id: hunt }],
+      [api.alerts.add, { symbol: "TEST", kind: "above", threshold: 1 }], [api.alerts.update, { id: alert, active: false }], [api.alerts.remove, { id: alert }]] as const) {
+      await expect(c.mutation(fn as never, args as never)).rejects.toThrow("Vault authentication required");
+    }
+    await expect(c.action(api.hunts.runNow, { id: hunt })).rejects.toThrow("Vault authentication required");
+    expect(await c.run(async (ctx) => ctx.db.get(hunt))).toMatchObject({ active: true, query: "Fixture" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("requires distinct data and hunt capabilities before scheduling or running a hunt", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const c = convexTest(schema, modules), data = "d".repeat(40), huntOnly = "h".repeat(40), both = "b".repeat(40);
+    await c.run(async (ctx) => {
+      for (const [name, token, services] of [["data", data, ["project-hub-data"]], ["hunt", huntOnly, ["project-hub-hunt-actions"]], ["both", both, ["project-hub-data", "project-hub-hunt-actions"]]] as const) {
+        await ctx.db.insert("vaultClients", { name, token, services: [...services], canWrite: true, active: true, createdAt: 1, updatedAt: 1 });
+      }
+    });
+    for (const vaultToken of [data, huntOnly]) await expect(c.mutation(api.hunts.add, { query: "Fixture", vaultToken })).rejects.toThrow();
+    const id = await c.mutation(api.hunts.add, { query: "Fixture", vaultToken: both });
+    for (const vaultToken of [data, huntOnly]) await expect(c.action(api.hunts.runNow, { id, vaultToken })).rejects.toThrow();
+    expect(await c.action(api.hunts.runNow, { id, vaultToken: both })).toMatchObject({ found: false });
+    expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toMatchObject({ found: false });
+    expect((await c.query(api.hunts.list, { vaultToken: data }))[0].runs).toBe(2);
+    await c.mutation(api.hunts.update, { id, active: false, vaultToken: both });
+    expect(await c.action(api.hunts.runNow, { id, vaultToken: both })).toEqual({ skipped: true });
+    expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toEqual({ skipped: true });
+    await c.mutation(api.hunts.remove, { id, vaultToken: data });
+    const vaultSession = createVaultSession();
+    const alert = await c.mutation(api.alerts.add, { symbol: "TEST", kind: "above", threshold: 1, vaultSession });
+    await c.mutation(api.alerts.update, { id: alert, threshold: 2, vaultSession });
+    expect((await c.query(api.alerts.list, { vaultSession }))[0].threshold).toBe(2);
+    await c.mutation(api.alerts.remove, { id: alert, vaultSession });
+  });
+});

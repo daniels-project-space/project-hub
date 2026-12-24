@@ -7,6 +7,12 @@ paths, all nine widget entry paths, all five event paths, all six expense
 paths including aliases and the migration, and both settings paths, with isolated unit and
 disposable-backend tests. It does not yet protect the other data paths.
 
+Project reads/writes, alert and idea reads, and hunt CRUD are also guarded in
+this WIP. Creating or changing a hunt and running it now require a separate
+explicit `project-hub-hunt-actions` write capability as well as data access;
+the scheduled runner remains internal. Actual owner spend approval, existing
+worker migrations and scheduled-job revocation behavior remain to be reviewed.
+
 The existing notes, calendar and expenses widgets, dashboard, settings and site search subscribe directly to Convex without
 credentials. They are intentionally not switched to a polling-only facade or
 given the HttpOnly vault session: doing either without a reviewed replacement

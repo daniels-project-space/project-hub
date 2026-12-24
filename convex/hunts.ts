@@ -21,6 +21,9 @@ import {
   internalMutation,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { requireHubDataAccess, requireHubHuntAction } from "./vaultAuth";
+
+const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
 const MAX_ACTIVE = 10; // aria parity
 const DEFAULT_SCHEDULE = "0 9 * * *"; // aria default (daily 9am)
@@ -53,8 +56,9 @@ function scheduleToMs(schedule?: string): number {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: hubCredentials,
+  handler: async (ctx, auth) => {
+    await requireHubDataAccess(ctx, auth, false);
     const rows = await ctx.db.query("hunts").collect();
     return rows.sort((a, b) => b.createdAt - a.createdAt);
   },
@@ -62,6 +66,7 @@ export const list = query({
 
 export const add = mutation({
   args: {
+    ...hubCredentials,
     query: v.string(),
     criteria: v.optional(v.string()),
     schedule: v.optional(v.string()),
@@ -69,6 +74,8 @@ export const add = mutation({
     ownerId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await requireHubDataAccess(ctx, args, true);
+    await requireHubHuntAction(ctx, args);
     const activeCount = (
       await ctx.db
         .query("hunts")
@@ -96,13 +103,16 @@ export const add = mutation({
 /** Pause/resume or edit schedule/maxRuns. */
 export const update = mutation({
   args: {
+    ...hubCredentials,
     id: v.id("hunts"),
     active: v.optional(v.boolean()),
     schedule: v.optional(v.string()),
     maxRuns: v.optional(v.number()),
     criteria: v.optional(v.string()),
   },
-  handler: async (ctx, { id, active, schedule, maxRuns, criteria }) => {
+  handler: async (ctx, { id, active, schedule, maxRuns, criteria, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireHubHuntAction(ctx, { vaultToken, vaultSession });
     const patch: Record<string, unknown> = {};
     if (active !== undefined) patch.active = active;
     if (schedule !== undefined) patch.schedule = schedule;
@@ -114,21 +124,24 @@ export const update = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("hunts") },
-  handler: async (ctx, { id }) => {
+  args: { ...hubCredentials, id: v.id("hunts") },
+  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await ctx.db.delete(id);
   },
 });
 
 /** Kick a single hunt check immediately from the widget ("check now"). */
 export const runNow = action({
-  args: { id: v.id("hunts") },
+  args: { ...hubCredentials, id: v.id("hunts") },
   handler: async (
     ctx,
-    { id },
+    { id, vaultToken, vaultSession },
   ): Promise<
     { skipped: boolean } | { found: boolean; summary: string }
   > => {
+    await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken, vaultSession });
+    await ctx.runQuery(internal.vaultAuth.authorizeHuntAction, { vaultToken, vaultSession });
     return await ctx.runAction(internal.huntActions.runHunt, { huntId: id });
   },
 });
