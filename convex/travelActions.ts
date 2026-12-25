@@ -448,13 +448,6 @@ export const planTrip = action({
   handler: async (ctx, args): Promise<{ tripId: Id<"trips"> }> => {
     await ctx.runQuery(internal.vaultAuth.authorizeTravelAction, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
     await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken: args.vaultToken, vaultSession: args.vaultSession });
-    const apiKey = await getSecret(ctx, SECRET.anthropic);
-    if (!apiKey) {
-      throw new Error(
-        "Cannot plan trip: ANTHROPIC_API_KEY is not configured in the secrets vault.",
-      );
-    }
-
     // Cheap regex pre-pass; the LLM also infers these from the prompt.
     const intent = parseIntent(args.prompt);
     const budgetGbp = args.budgetGbp ?? intent.budgetGbp;
@@ -502,11 +495,24 @@ export const planTrip = action({
     });
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
     const requestFingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-    const claim = await ctx.runMutation(internal.trips.beginPlannerDraft, { operationId: args.operationId, requestFingerprint, tripId: args.tripId });
-    if (!claim.claimed) {
-      if (claim.state === "applied" && claim.tripId) return { tripId: claim.tripId };
-      if (claim.state === "pending") throw new Error("This planner request is unresolved. Review it before starting another request.");
+    const operation = { operationId: args.operationId, requestFingerprint, tripId: args.tripId };
+    const recover = (existing: { state: string; tripId?: Id<"trips"> }) => {
+      if (existing.state === "applied" && existing.tripId) return { tripId: existing.tripId };
+      if (existing.state === "pending") throw new Error("This planner request is unresolved. Review it before starting another request.");
       throw new Error("This planner request has a saved plan that needs review.");
+    };
+    const existing = await ctx.runQuery(internal.trips.findExistingPlannerOperation, operation);
+    if (existing) return recover(existing);
+    const apiKey = await getSecret(ctx, SECRET.anthropic);
+    if (!apiKey) {
+      // Another caller may have claimed this operation while the key lookup was in flight.
+      const concurrent = await ctx.runQuery(internal.trips.findExistingPlannerOperation, operation);
+      if (concurrent) return recover(concurrent);
+      throw new Error("Cannot plan trip: ANTHROPIC_API_KEY is not configured in the secrets vault.");
+    }
+    const claim = await ctx.runMutation(internal.trips.beginPlannerDraft, operation);
+    if (!claim.claimed) {
+      return recover(claim);
     }
     const draftId = claim.draftId;
 

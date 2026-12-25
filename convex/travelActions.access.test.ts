@@ -111,9 +111,10 @@ describe("travel provider action authorization", () => {
     const fetch = vi.fn(async () => { throw new Error("Synthetic response lost"); });
     vi.stubGlobal("fetch", fetch);
     const c = convexTest(schema, modules), vaultSession = createVaultSession();
-    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const secretId = await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
     const args = { prompt: "Fixture", operationId: "synthetic-operation-0001", vaultSession };
     await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("Planner response could not be confirmed");
+    await c.run(async (ctx) => ctx.db.delete(secretId));
     await expect(c.action(api.travelActions.planTrip, args)).rejects.toThrow("unresolved");
     await expect(c.action(api.travelActions.planTrip, { ...args, prompt: "Different request" })).rejects.toThrow("different request");
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -148,6 +149,31 @@ describe("travel provider action authorization", () => {
     expect(await c.action(api.travelActions.planTrip, args)).toEqual(result);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(await c.query(api.trips.list, { vaultSession })).toHaveLength(1);
+    await c.finishAllScheduledFunctions(() => vi.runAllTimers());
+  });
+
+  it("recovers an existing planner operation without a provider key and never claims a new one without it", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const fetch = vi.fn(async () => Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [] } }] }));
+    vi.stubGlobal("fetch", fetch);
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const secretId = await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const args = { prompt: "Fixture", operationId: "synthetic-operation-0003", vaultSession };
+    const result = await c.action(api.travelActions.planTrip, args);
+    await c.run(async (ctx) => ctx.db.delete(secretId));
+    await expect(c.action(api.travelActions.planTrip, args)).resolves.toEqual(result);
+    await expect(c.action(api.travelActions.planTrip, { ...args, prompt: "Different request" })).rejects.toThrow("different request");
+    await expect(c.action(api.travelActions.planTrip, { ...args, vaultSession: undefined })).rejects.toThrow("Vault authentication required");
+    const freshArgs = { ...args, operationId: "synthetic-operation-0004" };
+    await expect(c.action(api.travelActions.planTrip, freshArgs)).rejects.toThrow("ANTHROPIC_API_KEY is not configured");
+    expect(await c.query(api.trips.getPlannerDraftByOperation, { operationId: freshArgs.operationId, vaultSession })).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
+    expect(await c.action(api.travelActions.planTrip, freshArgs)).toHaveProperty("tripId");
+    expect(fetch).toHaveBeenCalledTimes(2);
     await c.finishAllScheduledFunctions(() => vi.runAllTimers());
   });
 

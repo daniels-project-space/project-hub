@@ -548,17 +548,29 @@ async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<stri
   return JSON.stringify({ trip, days, items });
 }
 
+const plannerIdentityArgs = { operationId: v.string(), requestFingerprint: v.string(), tripId: v.optional(v.id("trips")) };
+
+async function findPlannerOperation(ctx: QueryCtx, { operationId, requestFingerprint, tripId }: { operationId: string; requestFingerprint: string; tripId?: Id<"trips"> }) {
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(operationId) || !/^[a-f0-9]{64}$/.test(requestFingerprint)) throw new Error("Invalid planner operation identity");
+  const previous = await ctx.db.query("plannerDrafts").withIndex("by_operation_id", q => q.eq("operationId", operationId)).unique();
+  if (!previous) return null;
+  if (previous.requestFingerprint !== requestFingerprint || (previous.kind === "existing" ? previous.tripId !== tripId : !!tripId)) {
+    throw new Error("Planner operation ID already belongs to a different request");
+  }
+  return { draftId: previous._id, state: previous.state, tripId: previous.tripId, claimed: false as const };
+}
+
+export const findExistingPlannerOperation = internalQuery({
+  args: plannerIdentityArgs,
+  handler: findPlannerOperation,
+});
+
 export const beginPlannerDraft = internalMutation({
-  args: { operationId: v.string(), requestFingerprint: v.string(), tripId: v.optional(v.id("trips")) },
-  handler: async (ctx, { operationId, requestFingerprint, tripId }) => {
-    if (!/^[A-Za-z0-9_-]{16,128}$/.test(operationId) || !/^[a-f0-9]{64}$/.test(requestFingerprint)) throw new Error("Invalid planner operation identity");
-    const previous = await ctx.db.query("plannerDrafts").withIndex("by_operation_id", q => q.eq("operationId", operationId)).unique();
-    if (previous) {
-      if (previous.requestFingerprint !== requestFingerprint || (previous.kind === "existing" ? previous.tripId !== tripId : !!tripId)) {
-        throw new Error("Planner operation ID already belongs to a different request");
-      }
-      return { draftId: previous._id, state: previous.state, tripId: previous.tripId, claimed: false };
-    }
+  args: plannerIdentityArgs,
+  handler: async (ctx, identity) => {
+    const previous = await findPlannerOperation(ctx, identity);
+    if (previous) return previous;
+    const { operationId, requestFingerprint, tripId } = identity;
     const baseSnapshot = tripId ? await plannerSnapshot(ctx, tripId) : undefined;
     if (baseSnapshot === null) throw new Error("Trip not found");
     const draftId = await ctx.db.insert("plannerDrafts", { operationId, requestFingerprint, kind: tripId ? "existing" : "new", tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
