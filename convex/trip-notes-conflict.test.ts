@@ -9,7 +9,7 @@ it("rejects stale notes edits, allows an exact replay, and preserves unrelated f
   const c = convexTest(schema, modules);
   const tripId = await c.mutation(api.trips.create, { title: "Synthetic trip", vaultToken });
   await c.mutation(api.trips.update, { tripId, patch: { notes: "First draft" }, expectedNotesRevision: 0, vaultToken });
-  await c.mutation(api.trips.update, { tripId, patch: { budgetGbp: 55 }, vaultToken });
+  await c.mutation(api.trips.update, { tripId, patch: { budgetGbp: 55 }, expectedBudgetRevision: 0, vaultToken });
   await expect(c.mutation(api.trips.update, { tripId, patch: { notes: "Stale draft" }, expectedNotesRevision: 0, vaultToken })).rejects.toThrow();
   await expect(c.mutation(api.trips.update, { tripId, patch: { notes: "First draft" }, expectedNotesRevision: 0, vaultToken })).resolves.toBe(tripId);
   await expect(c.mutation(api.trips.update, { tripId, patch: { notes: "First draft", budgetGbp: 99 }, expectedNotesRevision: 0, vaultToken })).rejects.toThrow();

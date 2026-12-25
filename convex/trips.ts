@@ -220,8 +220,8 @@ export const create = mutation({
 
 /** Patch a trip's fields (only provided keys are written). */
 export const update = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator, expectedNotesRevision: v.optional(v.number()) },
-  handler: async (ctx, { tripId, patch, expectedNotesRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator, expectedNotesRevision: v.optional(v.number()), expectedBudgetRevision: v.optional(v.number()) },
+  handler: async (ctx, { tripId, patch, expectedNotesRevision, expectedBudgetRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("budgetGbp", patch.budgetGbp);
     assertFinite("destLat", patch.destLat);
@@ -240,6 +240,21 @@ export const update = mutation({
       if (current.notes !== patch.notes) {
         if (revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
         changes.notesRevision = revision + 1;
+      }
+    }
+    if (patch.budgetGbp !== undefined) {
+      const current = await ctx.db.get(tripId);
+      const revision = current?.budgetRevision ?? 0;
+      if (!current || !Number.isSafeInteger(revision) || revision < 0 || !Number.isSafeInteger(expectedBudgetRevision) || expectedBudgetRevision! < 0) {
+        throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      }
+      if (revision !== expectedBudgetRevision) {
+        if (revision === expectedBudgetRevision! + 1 && Object.keys(changes).length === 1 && current.budgetGbp === patch.budgetGbp) return tripId;
+        throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      }
+      if (current.budgetGbp !== patch.budgetGbp) {
+        if (revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+        changes.budgetRevision = revision + 1;
       }
     }
     await ctx.db.patch(tripId, changes);

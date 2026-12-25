@@ -186,6 +186,25 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     }
     console.log('Five concurrent notes races preserved one winner; exact replay was safe.');
     for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic budget race',vaultSession:session});
+      const results=await Promise.allSettled([
+        client.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:100},expectedBudgetRevision:0,vaultSession:session}),
+        rival.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:200},expectedBudgetRevision:0,vaultSession:session}),
+      ]);
+      assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+      const trip=(await client.query(anyApi.trips.getFull,{tripId,vaultSession:session})).trip;
+      assert.equal(trip.budgetRevision,1);assert.ok([100,200].includes(trip.budgetGbp));
+      await client.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:trip.budgetGbp},expectedBudgetRevision:0,vaultSession:session});
+      await assert.rejects(client.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:trip.budgetGbp,title:'Stale title'},expectedBudgetRevision:0,vaultSession:session}));
+      await assert.rejects(client.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:500},vaultSession:session}));
+      await client.mutation(anyApi.trips.update,{tripId,patch:{notes:'Independent'},expectedNotesRevision:0,vaultSession:session});
+      await assert.rejects(client.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:300,notes:'Stale'},expectedBudgetRevision:0,expectedNotesRevision:1,vaultSession:session}));
+      const after=(await client.query(anyApi.trips.getFull,{tripId,vaultSession:session})).trip;
+      assert.equal(after.budgetGbp,trip.budgetGbp);assert.equal(after.notes,'Independent');
+      await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
+    }
+    console.log('Five concurrent budget races preserved one winner, independent notes and safe exact replay.');
+    for (let i=0;i<5;i++) {
       const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic checklist race',vaultSession:session});
       const shared={tripId,text:'Same task',operationId:`same-checklist-${i}-operation`,expectedRevision:0,vaultSession:session};
       const duplicates=await Promise.all([client.mutation(anyApi.tripExtras.addTodo,shared),rival.mutation(anyApi.tripExtras.addTodo,shared)]);

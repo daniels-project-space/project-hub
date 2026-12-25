@@ -316,6 +316,7 @@ export default defineSchema({
   // default (exactly one active at a time, enforced by trips.setActive).
   trips: defineTable({
     notesRevision: v.optional(v.number()),
+    budgetRevision: v.optional(v.number()),
     todoRevision: v.optional(v.number()),
     title: v.string(),
     startDate: v.optional(v.string()), // ISO YYYY-MM-DD
