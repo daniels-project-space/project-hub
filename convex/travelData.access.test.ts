@@ -35,6 +35,7 @@ describe("private travel data authorization", () => {
       [api.tripExtras.addTodo, { tripId, text: "Injected" }], [api.tripExtras.toggleTodo, { todoId }],
       [api.tripExtras.removeTodo, { todoId }], [api.tripExtras.reorderTodos, { tripId, orderedIds: [todoId] }],
       [api.tripExtras.addLeg, { tripId, city: "Injected" }], [api.tripExtras.updateLeg, { legId, patch: {} }],
+      [api.tripExtras.applyLegRoute, { tripId, previousLegId: legId, legId, expectedPreviousRevision: 0, expectedRevision: 0, mode: "car", route: { duration: "synthetic", distance: "synthetic", polyline: "synthetic" } }],
       [api.tripExtras.removeLeg, { legId }], [api.tripExtras.reorderLegs, { tripId, orderedIds: [legId] }],
       [api.tripExtras.addFlight, { tripId, segments: [] }], [api.tripExtras.updateFlight, { flightId, segments: [] }],
       [api.tripExtras.removeFlight, { flightId }], [api.tripExtras.setStayLocked, { stayId, locked: true }],

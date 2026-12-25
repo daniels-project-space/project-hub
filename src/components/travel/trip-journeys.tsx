@@ -21,7 +21,8 @@
  */
 
 import { useState } from "react";
-import { useQuery, useMutation, useAction } from "convex/react";
+import { useQuery, useMutation } from "convex/react";
+import { useHubAction, useHubMutation, useHubQuery } from "@/lib/hub-react";
 import {
   MapPin,
   Plane,
@@ -141,14 +142,13 @@ function TransportConnector({
 
 // ── Legs (multi-destination) ────────────────────────────────────────────────
 export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
-  const legs = useQuery(api.tripExtras.listLegs, { tripId }) as
-    | Doc<"tripLegs">[]
-    | undefined;
+  const { data: legs, error: legsError } = useHubQuery(api.tripExtras.listLegs, { tripId });
   const addLeg = useMutation(api.tripExtras.addLeg);
-  const updateLeg = useMutation(api.tripExtras.updateLeg);
-  const removeLeg = useMutation(api.tripExtras.removeLeg);
-  const reorderLegs = useMutation(api.tripExtras.reorderLegs);
-  const routeLeg = useAction(api.travelActions.routeLeg);
+  const updateLeg = useHubMutation(api.tripExtras.updateLeg);
+  const removeLeg = useHubMutation(api.tripExtras.removeLeg);
+  const reorderLegs = useHubMutation(api.tripExtras.reorderLegs);
+  const applyRoute = useHubMutation(api.tripExtras.applyLegRoute);
+  const routeLeg = useHubAction(api.travelActions.routeLeg);
 
   const [city, setCity] = useState("");
   const [busy, setBusy] = useState(false);
@@ -164,34 +164,17 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
     leg: Doc<"tripLegs">,
     mode: "car" | "train" | "bus",
   ) => {
-    await updateLeg({ legId: leg._id, patch: { transportMode: mode } });
-    if (prev.lat == null || prev.lng == null || leg.lat == null || leg.lng == null)
-      return;
-    setRoutingId(leg._id);
+    setErr(null);
     try {
-      const r = await routeLeg({
-        fromLat: prev.lat,
-        fromLng: prev.lng,
-        toLat: leg.lat,
-        toLng: leg.lng,
-        mode,
-      });
-      await updateLeg({
-        legId: leg._id,
-        patch: r.available
-          ? {
-              transportMode: mode,
-              routeDurationText: r.durationText,
-              routeDistanceText: r.distanceText,
-              routePolyline: r.polyline,
-            }
-          : { routeDurationText: "", routeDistanceText: "", routePolyline: "" },
-      });
+      await updateLeg({ legId: leg._id, expectedRevision: leg.revision ?? 0, patch: { transportMode: mode } });
+      if (prev.lat == null || prev.lng == null || leg.lat == null || leg.lng == null) return;
+      setRoutingId(leg._id);
+      const r = await routeLeg({ fromLat: prev.lat, fromLng: prev.lng, toLat: leg.lat, toLng: leg.lng, mode });
+      if (!r.available) { setErr("Route unavailable. The selected mode was saved."); return; }
+      await applyRoute({ tripId, previousLegId: prev._id, legId: leg._id, expectedPreviousRevision: prev.revision ?? 0, expectedRevision: (leg.revision ?? 0) + 1, mode, route: { duration: r.durationText, distance: r.distanceText, polyline: r.polyline } });
     } catch {
-      /* keep the chosen mode; route stays whatever it was */
-    } finally {
-      setRoutingId(null);
-    }
+      setErr("The route could not be confirmed. Review the current stops and mode before trying again.");
+    } finally { setRoutingId(null); }
   };
 
   const handleAdd = async () => {
@@ -227,9 +210,9 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
     if (!legs) return;
     const j = i + dir;
     if (j < 0 || j >= legs.length) return;
-    const ids = legs.map((l) => l._id);
+    const expectedOrderedIds = legs.map((l) => l._id), ids = [...expectedOrderedIds];
     [ids[i], ids[j]] = [ids[j], ids[i]];
-    void reorderLegs({ tripId, orderedIds: ids });
+    void reorderLegs({ tripId, orderedIds: ids, expectedOrderedIds }).catch(() => setErr("Stops changed or could not be confirmed. Review the current order."));
   };
 
   return (
@@ -238,7 +221,9 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
         <Navigation className="h-3 w-3 text-brass/70" /> Destinations
       </p>
 
-      {legs === undefined ? (
+      {legsError ? (
+        <p role="alert" className="text-[11px] text-amber-400/80">Stops could not be loaded.</p>
+      ) : legs === undefined ? (
         <p className="text-[11px] text-paper-faint">Loading…</p>
       ) : legs.length === 0 ? (
         <p className="mb-2 text-[11px] text-paper-faint">
@@ -277,8 +262,9 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
                 onChange={(e) =>
                   void updateLeg({
                     legId: leg._id,
+                    expectedRevision: leg.revision ?? 0,
                     patch: { arriveDate: e.target.value || undefined },
-                  })
+                  }).catch(() => setErr("The date could not be confirmed. Review the current stop."))
                 }
                 className="shrink-0 rounded border border-rule-soft/50 bg-ink-2/40 px-1 py-0.5 text-[10px] text-paper-faint [color-scheme:dark]"
               />
@@ -305,7 +291,7 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
               <button
                 type="button"
                 aria-label={`remove ${leg.city}`}
-                onClick={() => void removeLeg({ legId: leg._id })}
+                onClick={() => void removeLeg({ legId: leg._id, expectedRevision: leg.revision ?? 0 }).catch(() => setErr("The stop changed or could not be removed."))}
                 className="shrink-0 text-paper-faint hover:text-red-400"
               >
                 <Trash2 className="h-3.5 w-3.5" />

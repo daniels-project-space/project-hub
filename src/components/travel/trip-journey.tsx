@@ -31,6 +31,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { useQuery, useMutation } from "convex/react";
+import { useHubMutation, useHubQuery } from "@/lib/hub-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
@@ -102,9 +103,7 @@ export function TripJourney({
   open: boolean;
   onClose: () => void;
 }) {
-  const legs = useQuery(api.tripExtras.listLegs, tripId && open ? { tripId } : "skip") as
-    | { _id: string; order: number; city: string; lat?: number; lng?: number; countryCode?: string; arriveDate?: string; departDate?: string; transportMode?: string; routeDurationText?: string }[]
-    | undefined;
+  const { data: legs, error: legsError } = useHubQuery(api.tripExtras.listLegs, tripId && open ? { tripId } : "skip");
   const flights = useQuery(api.tripExtras.listFlights, tripId && open ? { tripId } : "skip") as
     | { _id: string; segments: { from: string; to: string; depart?: string; carrier?: string }[]; priceGbp?: number }[]
     | undefined;
@@ -114,7 +113,8 @@ export function TripJourney({
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const addLeg = useMutation(api.tripExtras.addLeg);
-  const removeLeg = useMutation(api.tripExtras.removeLeg);
+  const removeLeg = useHubMutation(api.tripExtras.removeLeg);
+  const [legError, setLegError] = useState<string | null>(null);
 
   const { stops, segments, points, arcs, totals } = useMemo(() => {
     const lockedStays = (stays ?? []).filter((s) => s.locked !== false);
@@ -236,6 +236,7 @@ export function TripJourney({
 
   return (
     <Sheet open={open} onClose={onClose} title={`Journey · ${trip?.destCity ?? trip?.title ?? ""}`} className="w-[96vw] max-w-[1200px] max-h-[92dvh]">
+      {(legsError || legError) && <p role="alert" className="text-[11px] text-amber-400/80">{legError ?? "Stops could not be loaded."}</p>}
       <div className="space-y-4 p-4">
         {/* ── summary bar ─────────────────────────────────────────────────── */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -303,7 +304,10 @@ export function TripJourney({
                 {st.id !== "dest" && (
                   <button
                     type="button"
-                    onClick={() => void removeLeg({ legId: st.id as Id<"tripLegs"> })}
+                    onClick={() => {
+                      const leg = legs?.find(row => row._id === st.id);
+                      if (leg) void removeLeg({ legId: leg._id, expectedRevision: leg.revision ?? 0 }).catch(() => setLegError("The stop changed or could not be removed."));
+                    }}
                     className="text-paper-faint/50 hover:text-rose-soft"
                     aria-label={`remove ${st.city}`}
                   >

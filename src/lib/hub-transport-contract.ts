@@ -11,7 +11,7 @@ export const HUB_QUERIES = [
 export const HUB_MUTATIONS = [
   "alerts:add", "alerts:remove", "alerts:update", "events:create", "events:remove", "events:update",
   "expenses:add", "expenses:remove", "expenses:update", "hunts:add", "hunts:clearBlocked", "hunts:remove", "hunts:update",
-  "notes:add", "notes:remove", "notes:reorder", "notes:update", "settings:set", "tripExtras:addFlight",
+  "notes:add", "notes:remove", "notes:reorder", "notes:update", "settings:set", "tripExtras:applyLegRoute", "tripExtras:addFlight",
   "tripExtras:addLeg", "tripExtras:addTodo", "tripExtras:removeFlight", "tripExtras:removeLeg",
   "tripExtras:removeStay", "tripExtras:removeTodo", "tripExtras:reorderLegs", "tripExtras:reorderTodos",
   "tripExtras:saveStay", "tripExtras:setStayLocked", "tripExtras:toggleTodo", "tripExtras:updateLeg",

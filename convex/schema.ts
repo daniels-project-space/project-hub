@@ -439,6 +439,7 @@ export default defineSchema({
   // Multi-destination legs (ordered stops within one trip). `order` is the sort
   // key. Coordinates/country/dates optional so a leg can exist with just a city.
   tripLegs: defineTable({
+    revision: v.optional(v.number()),
     tripId: v.id("trips"),
     order: v.number(),
     city: v.string(),

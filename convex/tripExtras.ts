@@ -161,6 +161,21 @@ const legPatchValidator = v.object({
   routePolyline: v.optional(v.string()),
 });
 
+function compareLegOrder(a: Doc<"tripLegs">, b: Doc<"tripLegs">): number {
+  return a.order - b.order || a._creationTime - b._creationTime || a._id.localeCompare(b._id);
+}
+function nextLegRevision(leg: Doc<"tripLegs">, expected?: number): number {
+  const revision = leg.revision ?? 0;
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER || expected !== revision) {
+    throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+  }
+  return revision + 1;
+}
+async function orderedTripLegs(ctx: MutationCtx, tripId: Id<"trips">) {
+  return (await ctx.db.query("tripLegs").withIndex("by_trip", q => q.eq("tripId", tripId)).collect()).sort(compareLegOrder);
+}
+const clearLegRoute = { routeDurationText: undefined, routeDistanceText: undefined, routePolyline: undefined };
+
 /** All legs for a trip, sorted by order (ascending). Reactive. */
 export const listLegs = query({
   args: { ...hubCredentials, tripId: v.id("trips") },
@@ -171,7 +186,7 @@ export const listLegs = query({
         .query("tripLegs")
         .withIndex("by_trip", (q) => q.eq("tripId", tripId))
         .collect()
-    ).sort((a, b) => a.order - b.order);
+    ).sort(compareLegOrder);
   },
 });
 
@@ -200,41 +215,72 @@ export const addLeg = mutation({
   },
 });
 
-/** Patch a leg's fields (only provided keys are written). */
+/** Update only an observed leg; route results have a separate fenced entry. */
 export const updateLeg = mutation({
-  args: { ...hubCredentials, legId: v.id("tripLegs"), patch: legPatchValidator },
-  handler: async (ctx, { legId, patch , vaultToken, vaultSession }): Promise<Id<"tripLegs">> => {
+  args: { ...hubCredentials, legId: v.id("tripLegs"), expectedRevision: v.optional(v.number()), patch: legPatchValidator },
+  handler: async (ctx, { legId, expectedRevision, patch, vaultToken, vaultSession }): Promise<Id<"tripLegs">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    assertFinite("order", patch.order);
-    assertFinite("lat", patch.lat);
-    assertFinite("lng", patch.lng);
-    await ctx.db.patch(legId, definedOnly(patch));
+    if (patch.order !== undefined || patch.routeDurationText !== undefined || patch.routeDistanceText !== undefined || patch.routePolyline !== undefined) throw new Error("Use the guarded leg route or reorder operation.");
+    assertFinite("lat", patch.lat); assertFinite("lng", patch.lng);
+    const leg = await ctx.db.get(legId);
+    if (!leg) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const revision = nextLegRevision(leg, expectedRevision);
+    const locationChanged = (patch.city !== undefined && patch.city !== leg.city) || (patch.lat !== undefined && patch.lat !== leg.lat) || (patch.lng !== undefined && patch.lng !== leg.lng);
+    const modeChanged = patch.transportMode !== undefined && patch.transportMode !== leg.transportMode;
+    if (locationChanged) {
+      const legs = await orderedTripLegs(ctx, leg.tripId);
+      const next = legs[legs.findIndex(row => row._id === legId) + 1];
+      if (next) await ctx.db.patch(next._id, { ...clearLegRoute, revision: nextLegRevision(next, next.revision ?? 0) });
+    }
+    await ctx.db.patch(legId, { ...definedOnly(patch), ...(locationChanged || modeChanged ? clearLegRoute : {}), revision });
     return legId;
   },
 });
 
-/** Delete a single leg. */
-export const removeLeg = mutation({
-  args: { ...hubCredentials, legId: v.id("tripLegs") },
-  handler: async (ctx, { legId , vaultToken, vaultSession }): Promise<void> => {
+/** Apply a route only to the same adjacent, unchanged pair and selected mode. */
+export const applyLegRoute = mutation({
+  args: { ...hubCredentials, tripId: v.id("trips"), previousLegId: v.id("tripLegs"), legId: v.id("tripLegs"), expectedPreviousRevision: v.number(), expectedRevision: v.number(), mode: v.string(), route: v.object({ duration: v.string(), distance: v.string(), polyline: v.string() }) },
+  handler: async (ctx, { tripId, previousLegId, legId, expectedPreviousRevision, expectedRevision, mode, route, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const legs = await orderedTripLegs(ctx, tripId), index = legs.findIndex(row => row._id === legId);
+    const leg = legs[index], previous = legs[index - 1];
+    if (!leg || !previous || previous._id !== previousLegId || (previous.revision ?? 0) !== expectedPreviousRevision || leg.transportMode !== mode) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const revision = nextLegRevision(leg, expectedRevision);
+    await ctx.db.patch(legId, { routeDurationText: route.duration, routeDistanceText: route.distance, routePolyline: route.polyline, revision });
+    return legId;
+  },
+});
+
+/** Deleting an observed leg invalidates the next leg's previous route. */
+export const removeLeg = mutation({
+  args: { ...hubCredentials, legId: v.id("tripLegs"), expectedRevision: v.optional(v.number()) },
+  handler: async (ctx, { legId, expectedRevision, vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const leg = await ctx.db.get(legId);
+    if (!leg) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    nextLegRevision(leg, expectedRevision);
+    const legs = await orderedTripLegs(ctx, leg.tripId), next = legs[legs.findIndex(row => row._id === legId) + 1];
+    if (next) await ctx.db.patch(next._id, { ...clearLegRoute, revision: nextLegRevision(next, next.revision ?? 0) });
     await ctx.db.delete(legId);
   },
 });
 
-/** Rewrite order 0..n from an explicit ordered id list. Ids not belonging to
- *  the trip are ignored. */
+/** Reorder the complete observed leg list, rejecting partial or stale requests. */
 export const reorderLegs = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), orderedIds: v.array(v.id("tripLegs")) },
-  handler: async (ctx, { tripId, orderedIds , vaultToken, vaultSession }): Promise<void> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), orderedIds: v.array(v.id("tripLegs")), expectedOrderedIds: v.optional(v.array(v.id("tripLegs"))) },
+  handler: async (ctx, { tripId, orderedIds, expectedOrderedIds, vaultToken, vaultSession }): Promise<void> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    let order = 0;
-    for (const id of orderedIds) {
-      const leg = await ctx.db.get(id);
-      if (leg && leg.tripId === tripId) {
-        await ctx.db.patch(id, { order });
-        order += 1;
-      }
+    await requireTrip(ctx, tripId);
+    const legs = await orderedTripLegs(ctx, tripId), current = legs.map(leg => leg._id), ids = new Set(current);
+    const valid = (value: Id<"tripLegs">[] | undefined) => !!value && value.length === current.length && new Set(value).size === current.length && value.every(id => ids.has(id));
+    const same = (left: Id<"tripLegs">[], right: Id<"tripLegs">[]) => left.every((id, i) => id === right[i]);
+    if (!valid(orderedIds) || !valid(expectedOrderedIds)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    if (same(current, orderedIds)) return;
+    if (!same(current, expectedOrderedIds!)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const byId = new Map(legs.map(leg => [leg._id, leg]));
+    for (const [order, id] of orderedIds.entries()) {
+      const leg = byId.get(id)!;
+      await ctx.db.patch(id, { order, ...clearLegRoute, revision: nextLegRevision(leg, leg.revision ?? 0) });
     }
   },
 });

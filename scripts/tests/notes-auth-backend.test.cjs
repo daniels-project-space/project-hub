@@ -208,6 +208,21 @@ test('data and wealth-action entry paths require a scoped credential on an isola
         assert.equal(await client.action(anyApi.plannerFixture.startPlace,{tripId:trip,token}),false);
       }
     }
+    for (let i = 0; i < 5; i++) {
+      const raceTrip = await client.mutation(anyApi.trips.create,{title:`Leg race ${i}`,vaultSession});
+      const from = await client.mutation(anyApi.tripExtras.addLeg,{tripId:raceTrip,city:'A',lat:1,lng:2,vaultSession});
+      const to = await client.mutation(anyApi.tripExtras.addLeg,{tripId:raceTrip,city:'B',lat:3,lng:4,vaultSession});
+      await client.mutation(anyApi.tripExtras.updateLeg,{legId:to,expectedRevision:0,patch:{transportMode:'car'},vaultSession});
+      const attempts = await Promise.allSettled([
+        client.mutation(anyApi.tripExtras.updateLeg,{legId:to,expectedRevision:1,patch:{transportMode:'train'},vaultSession}),
+        client.mutation(anyApi.tripExtras.applyLegRoute,{tripId:raceTrip,previousLegId:from,legId:to,expectedPreviousRevision:0,expectedRevision:1,mode:'car',route:{duration:'old',distance:'5 km',polyline:'fixture'},vaultSession}),
+      ]);
+      assert.equal(attempts.filter(result=>result.status==='fulfilled').length,1);
+      const leg = (await client.query(anyApi.tripExtras.listLegs,{tripId:raceTrip,vaultSession}))[1];
+      if (attempts[0].status === 'fulfilled') { assert.equal(leg.transportMode,'train'); assert.equal(leg.routeDurationText,undefined); }
+      else { assert.equal(leg.transportMode,'car'); assert.equal(leg.routeDurationText,'old'); }
+      await client.mutation(anyApi.trips.remove,{tripId:raceTrip,vaultSession});
+    }
     const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
     assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);
     const dataToken = crypto.randomBytes(32).toString('hex');
