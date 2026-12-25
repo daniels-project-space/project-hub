@@ -570,7 +570,7 @@ function PlanningPane({
       </Card>
 
       <Card>
-        <TripTodos tripId={tripId} />
+        <TripTodos key={tripId} tripId={tripId} />
       </Card>
 
       <Card>

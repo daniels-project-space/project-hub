@@ -1,17 +1,12 @@
 "use client";
 
-/**
- * TripTodos — per-trip checklist (Stage 4). Convex-persisted via api.tripExtras:
- *   listTodos (reactive) → checkbox rows (toggleTodo) + delete (removeTodo)
- *   addTodo input; optional dnd-kit reorder (reorderTodos) reusing the same
- *   PointerSensor pattern as itinerary-timeline.
- *
- * Pure-ish: all reads come from the reactive listTodos query, all writes go
- * straight to the mutations, so the list re-renders after each change.
- */
+/** Trip checklist: protected live snapshot and one revision-fenced operation at a time.
+ * An unconfirmed write retains its operation identity for explicit replay. */
 
-import { useState } from "react";
-import { useQuery, useMutation } from "convex/react";
+import { useEffect, useRef, useState } from "react";
+import { useHubMutation, useHubQuery } from "@/lib/hub-react";
+import { HubConflictError } from "@/lib/hub-realtime-client";
+import { HUB_SESSION_EVENT, HUB_SESSION_STORAGE_KEY } from "@/lib/hub-session-events";
 import {
   DndContext,
   PointerSensor,
@@ -44,13 +39,15 @@ function SortableTodo({
   todo,
   onToggle,
   onRemove,
+  disabled,
 }: {
   todo: Todo;
   onToggle: (id: Id<"tripTodos">) => void;
   onRemove: (id: Id<"tripTodos">) => void;
+  disabled: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: todo._id });
+    useSortable({ id: todo._id, disabled });
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -64,6 +61,7 @@ function SortableTodo({
     >
       <button
         type="button"
+        disabled={disabled}
         aria-label="drag to reorder"
         className="shrink-0 cursor-grab touch-none text-paper-faint/60 hover:text-paper-faint active:cursor-grabbing"
         {...attributes}
@@ -73,6 +71,7 @@ function SortableTodo({
       </button>
       <button
         type="button"
+        disabled={disabled}
         onClick={() => onToggle(todo._id)}
         aria-label={todo.done ? "mark not done" : "mark done"}
         className={`shrink-0 transition-colors ${
@@ -94,6 +93,7 @@ function SortableTodo({
       </span>
       <button
         type="button"
+        disabled={disabled}
         onClick={() => onRemove(todo._id)}
         aria-label="delete todo"
         className="shrink-0 text-paper-faint opacity-0 transition-opacity hover:text-rose-soft group-hover:opacity-100"
@@ -104,42 +104,102 @@ function SortableTodo({
   );
 }
 
+type Operation =
+  | { kind: "add"; tripId: Id<"trips">; operationId: string; expectedRevision: number; text: string }
+  | { kind: "toggle"; tripId: Id<"trips">; operationId: string; expectedRevision: number; todoId: Id<"tripTodos"> }
+  | { kind: "remove"; tripId: Id<"trips">; operationId: string; expectedRevision: number; todoId: Id<"tripTodos"> }
+  | { kind: "reorder"; tripId: Id<"trips">; operationId: string; expectedRevision: number; orderedIds: Id<"tripTodos">[] };
+
 export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
-  const todos = useQuery(api.tripExtras.listTodos, { tripId }) as
-    | Todo[]
-    | undefined;
-  const addTodo = useMutation(api.tripExtras.addTodo);
-  const toggleTodo = useMutation(api.tripExtras.toggleTodo);
-  const removeTodo = useMutation(api.tripExtras.removeTodo);
-  const reorderTodos = useMutation(api.tripExtras.reorderTodos);
-
+  const { data: snapshot, error } = useHubQuery(api.tripExtras.getTodosState, { tripId });
+  const addTodo = useHubMutation(api.tripExtras.addTodo);
+  const toggleTodo = useHubMutation(api.tripExtras.toggleTodo);
+  const removeTodo = useHubMutation(api.tripExtras.removeTodo);
+  const reorderTodos = useHubMutation(api.tripExtras.reorderTodos);
   const [text, setText] = useState("");
+  const [pending, setPending] = useState<Operation | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<"uncertain" | "conflict" | null>(null);
+  const [minimumRevision, setMinimumRevision] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const inFlight = useRef(false);
+  const pendingRef = useRef<Operation | null>(null);
+  const mounted = useRef(false);
+  const lockedRef = useRef(false);
+  const generation = useRef(0);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
+  useEffect(() => {
+    mounted.current = true;
+    function changeSession(authenticated: boolean | undefined) {
+      if (authenticated === false) {
+        generation.current++; lockedRef.current = true; setLocked(true);
+        if (pendingRef.current) setMessage("uncertain");
+      } else if (authenticated === true) { lockedRef.current = false; setLocked(false); }
+    }
+    const local = (event: Event) => changeSession((event as CustomEvent<{ authenticated?: boolean }>).detail?.authenticated);
+    const storage = (event: StorageEvent) => {
+      if (event.key !== HUB_SESSION_STORAGE_KEY || !event.newValue) return;
+      try { changeSession(JSON.parse(event.newValue).authenticated); } catch { /* Ignore malformed notifications. */ }
+    };
+    window.addEventListener(HUB_SESSION_EVENT, local);
+    window.addEventListener("storage", storage);
+    return () => {
+      mounted.current = false;
+      // Fence the current generation so a late response cannot mutate this editor.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      generation.current++;
+      window.removeEventListener(HUB_SESSION_EVENT, local);
+      window.removeEventListener("storage", storage);
+    };
+  }, []);
 
-  const list = todos ?? [];
+  const list = snapshot?.todos ?? [];
   const remaining = list.filter((t) => !t.done).length;
+  const waitingForSnapshot = !!snapshot && snapshot.revision < minimumRevision;
+  const disabled = locked || !!error || !snapshot || waitingForSnapshot || busy || !!pending;
 
-  const add = () => {
-    const t = text.trim();
-    if (!t) return;
-    void addTodo({ tripId, text: t });
-    setText("");
-  };
-
+  async function send(operation: Operation) {
+    if (inFlight.current || lockedRef.current || !mounted.current) return;
+    const currentGeneration = generation.current;
+    inFlight.current = true; pendingRef.current = operation; setPending(operation); setBusy(true); setMessage(null);
+    try {
+      const base = { tripId: operation.tripId, operationId: operation.operationId, expectedRevision: operation.expectedRevision };
+      if (operation.kind === "add") await addTodo({ ...base, text: operation.text });
+      else if (operation.kind === "toggle") await toggleTodo({ ...base, todoId: operation.todoId });
+      else if (operation.kind === "remove") await removeTodo({ ...base, todoId: operation.todoId });
+      else await reorderTodos({ ...base, orderedIds: operation.orderedIds });
+      if (!mounted.current || generation.current !== currentGeneration) return;
+      setMinimumRevision(operation.expectedRevision + 1);
+      if (operation.kind === "add") setText(current => current.trim() === operation.text ? "" : current);
+      pendingRef.current = null; setPending(null);
+    } catch (failure) {
+      if (!mounted.current || generation.current !== currentGeneration) return;
+      if (failure instanceof HubConflictError) {
+        setMinimumRevision(operation.expectedRevision + 1);
+        pendingRef.current = null; setPending(null); setMessage("conflict");
+      } else setMessage("uncertain");
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+  function start(value: Omit<Extract<Operation, { kind: "add" }>, "tripId" | "operationId" | "expectedRevision"> | { kind: "toggle" | "remove"; todoId: Id<"tripTodos"> } | { kind: "reorder"; orderedIds: Id<"tripTodos">[] }) {
+    if (disabled || inFlight.current || pendingRef.current || !snapshot) return;
+    void send({ ...value, tripId, operationId: crypto.randomUUID(), expectedRevision: snapshot.revision } as Operation);
+  }
+  const add = () => { const trimmed = text.trim(); if (trimmed) start({ kind: "add", text: trimmed }); };
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (disabled || !over || active.id === over.id) return;
     const ids = list.map((t) => t._id);
-    const oldIdx = ids.indexOf(active.id as Id<"tripTodos">);
-    const newIdx = ids.indexOf(over.id as Id<"tripTodos">);
-    if (oldIdx < 0 || newIdx < 0) return;
-    const next = arrayMove(ids, oldIdx, newIdx);
-    void reorderTodos({ tripId, orderedIds: next });
+    const oldIdx = ids.indexOf(active.id as Id<"tripTodos">), newIdx = ids.indexOf(over.id as Id<"tripTodos">);
+    if (oldIdx >= 0 && newIdx >= 0) start({ kind: "reorder", orderedIds: arrayMove(ids, oldIdx, newIdx) });
   };
 
+  if (locked || error === "Vault sign-in required.") return <p role="status" className="text-[12px] text-paper-faint">Vault sign-in required.</p>;
+  if (error) return <p role="alert" className="text-[12px] text-amber">Checklist could not be loaded. Your draft is retained while this page stays open.</p>;
+  if (snapshot === null) return <p role="status" className="text-[12px] text-paper-faint">This trip is unavailable.</p>;
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -166,14 +226,18 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
         <button
           type="button"
           onClick={add}
-          disabled={!text.trim()}
+          disabled={disabled || !text.trim()}
           className="shrink-0 rounded border border-brass/40 bg-brass/10 px-2 py-0.5 text-[10px] font-mono uppercase tracking-[0.12em] text-brass hover:bg-brass/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           Add
         </button>
       </div>
 
-      {todos === undefined ? (
+      {message === "uncertain" && pending && <p role="alert" className="text-[11px] text-amber">The last checklist change could not be confirmed. <button type="button" className="underline disabled:opacity-50" disabled={busy} onClick={() => void send(pending)}>Retry the same change</button></p>}
+      {message === "conflict" && <p role="alert" className="text-[11px] text-amber">The checklist changed elsewhere. Review the current list before trying again.</p>}
+      {waitingForSnapshot && <p role="status" className="text-[11px] text-paper-faint">Updating checklist…</p>}
+
+      {snapshot === undefined ? (
         <p className="text-[11px] text-paper-faint py-2">Loading…</p>
       ) : list.length === 0 ? (
         <p className="text-[11px] text-paper-faint py-2">
@@ -194,8 +258,9 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
                 <SortableTodo
                   key={t._id}
                   todo={t}
-                  onToggle={(id) => void toggleTodo({ todoId: id })}
-                  onRemove={(id) => void removeTodo({ todoId: id })}
+                  disabled={disabled}
+                  onToggle={(id) => start({ kind: "toggle", todoId: id })}
+                  onRemove={(id) => start({ kind: "remove", todoId: id })}
                 />
               ))}
             </ul>
