@@ -315,6 +315,7 @@ export default defineSchema({
   // One trip = one planned journey. `active` marks the trip the widget shows by
   // default (exactly one active at a time, enforced by trips.setActive).
   trips: defineTable({
+    notesRevision: v.optional(v.number()),
     title: v.string(),
     startDate: v.optional(v.string()), // ISO YYYY-MM-DD
     endDate: v.optional(v.string()),

@@ -1,5 +1,5 @@
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { v, type Infer } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
 import { requireHubTravelAction } from "./vaultAuth";
@@ -219,13 +219,29 @@ export const create = mutation({
 
 /** Patch a trip's fields (only provided keys are written). */
 export const update = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator },
-  handler: async (ctx, { tripId, patch , vaultToken, vaultSession }): Promise<Id<"trips">> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator, expectedNotesRevision: v.optional(v.number()) },
+  handler: async (ctx, { tripId, patch, expectedNotesRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("budgetGbp", patch.budgetGbp);
     assertFinite("destLat", patch.destLat);
     assertFinite("destLng", patch.destLng);
-    await ctx.db.patch(tripId, definedOnly(patch));
+    const changes = definedOnly(patch);
+    if (patch.notes !== undefined) {
+      const current = await ctx.db.get(tripId);
+      const revision = current?.notesRevision ?? 0;
+      if (!current || !Number.isSafeInteger(revision) || revision < 0 || !Number.isSafeInteger(expectedNotesRevision) || expectedNotesRevision! < 0) {
+        throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      }
+      if (revision !== expectedNotesRevision) {
+        if (revision === expectedNotesRevision! + 1 && Object.keys(changes).length === 1 && current.notes === patch.notes) return tripId;
+        throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      }
+      if (current.notes !== patch.notes) {
+        if (revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+        changes.notesRevision = revision + 1;
+      }
+    }
+    await ctx.db.patch(tripId, changes);
     return tripId;
   },
 });

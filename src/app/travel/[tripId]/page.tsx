@@ -574,7 +574,7 @@ function PlanningPane({
       </Card>
 
       <Card>
-        <TripNotes tripId={tripId} notes={trip.notes} />
+        <TripNotes key={tripId} tripId={tripId} notes={trip.notes} notesRevision={trip.notesRevision ?? 0} />
       </Card>
     </div>
   );

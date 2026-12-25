@@ -52,7 +52,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     fs.writeFileSync(path.join(app,'src/components/settings-provider.tsx'),`"use client"; export function useSettings(){return {get:(_key:string,fallback:unknown)=>fallback}}`);
     fs.writeFileSync(path.join(app,'src/components/weather-chip.tsx'),`"use client"; export function WeatherChip(){return null}`);
     fs.writeFileSync(path.join(app,'src/app/providers.tsx'),`"use client"; import {HubTransportProvider} from "@/lib/hub-react"; import {TodosProvider} from "@/lib/todos-client"; export function Providers({children}:{children:React.ReactNode}){return <HubTransportProvider><TodosProvider>{children}</TodosProvider></HubTransportProvider>}`);
-    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {TodoWidget} from "@/components/widgets/todo-widget"; import {HuntsWidget} from "@/components/widgets/hunts-widget"; import {WealthWidget} from "@/components/widgets/wealth-widget"; import {CalendarExportControl} from "@/components/travel/calendar-export-control"; import {useHubQuery} from "@/lib/hub-react"; import {api} from "../../convex/_generated/api"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; function FixtureCalendarExport(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic browser export");return <CalendarExportControl tripId={trip?._id??null} hasItems={!!trip}/>}; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><button id="fixture-login" onClick={()=>notifyHubSessionChange(true)}>Fixture login</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/><TodoWidget/><HuntsWidget/><WealthWidget/><FixtureCalendarExport/></main>}`);
+    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {TodoWidget} from "@/components/widgets/todo-widget"; import {HuntsWidget} from "@/components/widgets/hunts-widget"; import {WealthWidget} from "@/components/widgets/wealth-widget"; import {CalendarExportControl} from "@/components/travel/calendar-export-control"; import {TripNotes} from "@/components/travel/trip-notes"; import {useHubQuery} from "@/lib/hub-react"; import {api} from "../../convex/_generated/api"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; function FixtureCalendarExport(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic browser export");return <CalendarExportControl tripId={trip?._id??null} hasItems={!!trip}/>}; function FixtureTripNotes(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic notes trip");const {data:full}=useHubQuery(api.trips.getFull,trip?{tripId:trip._id}:"skip");return full?<TripNotes key={full.trip._id} tripId={full.trip._id} notes={full.trip.notes} notesRevision={full.trip.notesRevision??0}/>:null}; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><button id="fixture-login" onClick={()=>notifyHubSessionChange(true)}>Fixture login</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/><TodoWidget/><HuntsWidget/><WealthWidget/><FixtureCalendarExport/><FixtureTripNotes/></main>}`);
     const p=await port(),site=await port(),web=await port(),debug=await port(),url=`http://127.0.0.1:${p}`,origin=`http://127.0.0.1:${web}`;
     server=spawn(backend,['--interface','127.0.0.1','--port',String(p),'--site-proxy-port',String(site),'--instance-name',instance,'--instance-secret',backendSecret,'--disable-beacon',path.join(tmp,'db.sqlite')],{cwd:app,stdio:'ignore'});
     await until(async()=>{try{return(await fetch(url+'/version')).ok}catch{return false}},'local backend');
@@ -162,6 +162,21 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
     }
     console.log('Five concurrent calendar export races created one event each and preserved edits and removals.');
+    for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic notes race',vaultSession:session});
+      const results=await Promise.allSettled([
+        client.mutation(anyApi.trips.update,{tripId,patch:{notes:'First'},expectedNotesRevision:0,vaultSession:session}),
+        rival.mutation(anyApi.trips.update,{tripId,patch:{notes:'Second'},expectedNotesRevision:0,vaultSession:session}),
+      ]);
+      assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+      const trip=(await client.query(anyApi.trips.getFull,{tripId,vaultSession:session})).trip;
+      assert.equal(trip.notesRevision,1);assert.ok(['First','Second'].includes(trip.notes));
+      await client.mutation(anyApi.trips.update,{tripId,patch:{notes:trip.notes},expectedNotesRevision:0,vaultSession:session});
+      await assert.rejects(client.mutation(anyApi.trips.update,{tripId,patch:{notes:trip.notes,budgetGbp:99},expectedNotesRevision:0,vaultSession:session}));
+      await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
+    }
+    console.log('Five concurrent notes races preserved one winner; exact replay was safe.');
+    const browserNotesTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic notes trip',vaultSession:session});
     const browserExportTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic browser export',vaultSession:session});
     const browserExportDay=await client.mutation(anyApi.trips.addDay,{tripId:browserExportTrip,dayIndex:0,date:'2036-03-01',vaultSession:session});
     await client.mutation(anyApi.trips.addItem,{tripId:browserExportTrip,dayId:browserExportDay,kind:'place',title:'Synthetic exported event',startTime:'12:00',vaultSession:session});
@@ -363,6 +378,25 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await client.mutation(anyApi.events.remove,{id:exported[0]._id,expectedRevision:0,vaultSession:session});
     await client.mutation(anyApi.trips.remove,{tripId:browserExportTrip,vaultSession:session});
     console.log('Actual export control recovered a committed response loss without a duplicate event.');
+    await until(async()=>await first.eval(`!!document.querySelector('textarea[placeholder^="Reservations"]')`)&&await second.eval(`!!document.querySelector('textarea[placeholder^="Reservations"]')`),'trip notes in both tabs',300);
+    const setTripNotes=async value=>first.eval(`(()=>{const e=document.querySelector('textarea[placeholder^="Reservations"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await intercept('Response');await setTripNotes('First synthetic note');await endIntercept('lost notes response injected');
+    await until(()=>first.eval(`document.body.innerText.includes('Notes could not be confirmed')`),'notes uncertainty shown',300);
+    assert.equal((await client.query(anyApi.trips.getFull,{tripId:browserNotesTrip,vaultSession:session})).trip.notes,'First synthetic note');
+    await setTripNotes('Later synthetic draft');await delay(1000);assert.equal(count,1);
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Retry previous save')).click()`);
+    await until(()=>second.eval(`document.querySelector('textarea[placeholder^="Reservations"]')?.value==='Later synthetic draft'`),'later notes reach second tab',300);
+    let notesTrip=(await client.query(anyApi.trips.getFull,{tripId:browserNotesTrip,vaultSession:session})).trip;
+    assert.equal(notesTrip.notesRevision,2);assert.equal(notesTrip.notes,'Later synthetic draft');
+    await setTripNotes('My conflicting note');
+    await rival.mutation(anyApi.trips.update,{tripId:browserNotesTrip,patch:{notes:'Remote synthetic note'},expectedNotesRevision:2,vaultSession:session});
+    await until(()=>second.eval(`document.querySelector('textarea[placeholder^="Reservations"]')?.value==='Remote synthetic note'`),'remote notes reach second tab',300);
+    await until(()=>first.eval(`document.body.innerText.includes('Notes could not be confirmed')`),'notes conflict shown',300);
+    assert.equal(await first.eval(`document.querySelector('textarea[placeholder^="Reservations"]').value`),'My conflicting note');
+    notesTrip=(await client.query(anyApi.trips.getFull,{tripId:browserNotesTrip,vaultSession:session})).trip;
+    assert.equal(notesTrip.notes,'Remote synthetic note');assert.equal(notesTrip.notesRevision,3);
+    await client.mutation(anyApi.trips.remove,{tripId:browserNotesTrip,vaultSession:session});
+    console.log('Actual trip notes preserved a later draft through response loss and a two-tab conflict.');
     await setInput('input[placeholder="Search..."]','Synthetic protected');
     await until(()=>first.eval(`document.body.innerText.includes('Synthetic protected project')&&document.body.innerText.includes('Synthetic protected todo')`),'private search results',300);
     await first.eval(`document.querySelector('input[placeholder="Search..."]').blur()`);
@@ -484,15 +518,19 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await until(()=>first.eval(`document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'event delete uncertainty shown');
     await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Delete').click()`);
     await until(()=>second.eval(`!document.body.innerText.includes('Updated meeting')`),'event delete reaches second tab',300);
+    const logoutNotesTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic notes trip',vaultSession:session});
+    await client.mutation(anyApi.trips.update,{tripId:logoutNotesTrip,patch:{notes:'Private saved note'},expectedNotesRevision:0,vaultSession:session});
+    await until(async()=>await first.eval(`document.querySelector('textarea[placeholder^="Reservations"]')?.value==='Private saved note'`)&&await second.eval(`document.querySelector('textarea[placeholder^="Reservations"]')?.value==='Private saved note'`),'saved trip notes visible in both tabs',300);
     await client.mutation(anyApi.wealth.upsertAsset,{category:'stocks',label:'Synthetic private wealth',lastValueGBP:123456.78,vaultSession:session});
     await until(async()=>await first.eval(`!!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')`)&&await second.eval(`!!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')`),'wealth data visible in both tabs',300);
     await first.eval(`document.getElementById('fixture-logout').click()`);
-    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')`),'both tabs lock',30);
+    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')&&!document.querySelector('textarea[placeholder^="Reservations"]')`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')&&!document.querySelector('textarea[placeholder^="Reservations"]')`),'both tabs lock',30);
     await first.eval(`document.querySelector('input[placeholder="Search..."]').focus()`);
     await until(()=>first.eval(`!document.body.innerText.includes('Synthetic protected project')&&!document.body.innerText.includes('Synthetic protected todo')&&document.body.innerText.includes('Upcoming events unavailable')`),'search and command clear on logout',300);
     await first.send('Network.setCookie',{name:'project-hub-vault-session',value:session,domain:'127.0.0.1',path:'/api/vault',httpOnly:true,expires});
     await first.eval(`document.getElementById('fixture-login').click()`);
     await until(async()=>await first.eval(`document.body.innerText.includes('Synthetic protected todo')`)&&await second.eval(`document.body.innerText.includes('Synthetic protected todo')`),'both todo providers reload on login',100);
+    await until(async()=>await first.eval(`document.querySelector('textarea[placeholder^="Reservations"]')?.value==='Private saved note'`)&&await second.eval(`document.querySelector('textarea[placeholder^="Reservations"]')?.value==='Private saved note'`),'trip notes reload after sign-in',300);
     await first.eval(`document.getElementById('fixture-logout').click()`);
     await until(async()=>await first.eval(`!document.body.innerText.includes('Synthetic protected todo')`)&&await second.eval(`!document.body.innerText.includes('Synthetic protected todo')`),'both todo providers clear on second logout',30);
     console.log('PASS isolated Chrome + actual calendar and expenses widgets, Next routes and disposable Convex: locked state, create/edit/delete, uncertain drafts and committed-response-loss behavior, two-tab updates and sign-out. Synthetic records only.');
