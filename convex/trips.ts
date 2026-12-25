@@ -401,6 +401,28 @@ export const updateItem = mutation({
   },
 });
 
+/** Serialize public and scheduled provider work without expiring an uncertain run. */
+export const _claimPlaceEnrichment = internalMutation({
+  args: { tripId: v.id("trips"), token: v.string() },
+  handler: async (ctx, { tripId, token }) => {
+    if (!await ctx.db.get(tripId)) return { claimed: false, reason: "trip not found" };
+    const running = await ctx.db.query("placeEnrichmentRuns").withIndex("by_trip", q => q.eq("tripId", tripId)).unique();
+    if (running) return { claimed: false, reason: "enrichment already in progress" };
+    await ctx.db.insert("placeEnrichmentRuns", { tripId, token, startedAt: Date.now() });
+    return { claimed: true };
+  },
+});
+
+export const _releasePlaceEnrichment = internalMutation({
+  args: { tripId: v.id("trips"), token: v.string() },
+  handler: async (ctx, { tripId, token }) => {
+    const running = await ctx.db.query("placeEnrichmentRuns").withIndex("by_trip", q => q.eq("tripId", tripId)).unique();
+    if (!running || running.token !== token) return false;
+    await ctx.db.delete(running._id);
+    return true;
+  },
+});
+
 export const _applyPlaceEnrichment = internalMutation({
   args: {
     tripId: v.id("trips"), itemId: v.id("tripItems"),

@@ -374,6 +374,11 @@ export default defineSchema({
   // One itinerary item within a day (a place, meal, stay, flight, etc.).
   // `sortOrder` orders items within their day (0..n, maintained by reorderItems
   // / addItem). `status` tracks planned→done→skip.
+  // Claims do not expire: an interrupted provider request may have incurred cost.
+  placeEnrichmentRuns: defineTable({
+    tripId: v.id("trips"), token: v.string(), startedAt: v.number(),
+  }).index("by_trip", ["tripId"]),
+
   // A stored upload owns one decision even if the caller loses its response.
   placeEnrichmentReceipts: defineTable({
     storageId: v.id("_storage"),

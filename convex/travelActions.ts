@@ -572,7 +572,7 @@ export const planTrip = action({
 //           Maps search URL — so EVERY enrichable item ends up with a real link.
 // Only items missing image/link are touched; existing good media is never
 // overwritten. Non-place kinds (flight/transport) are skipped. Failures per item
-// are swallowed so one bad lookup never aborts the batch.
+// leave the run blocked for review when their outcome is uncertain.
 
 /** Item kinds that map to a physical place worth a photo + link. */
 const PLACE_KINDS = new Set(["place", "food", "stay", "activity"]);
@@ -585,9 +585,15 @@ export const enrichTripPlacesInternal = internalAction({
   ): Promise<{ enriched: number; reason?: string }> => {
     const apiKey = await getSecret(ctx, SECRET.googlePlaces);
     if (!apiKey) return { enriched: 0, reason: "GOOGLE_PLACES_API_KEY absent" };
-
+    const token = crypto.randomUUID();
+    const claim = await ctx.runMutation(internal.trips._claimPlaceEnrichment, { tripId, token });
+    if (!claim.claimed) return { enriched: 0, reason: claim.reason };
+    let completed = false;
+    try {
+    // Read after acquiring the claim so a caller delayed behind another run
+    // cannot perform provider lookups from a stale pre-claim snapshot.
     const full: any = await ctx.runQuery(internal.trips._getFullForTravel, { tripId });
-    if (!full) return { enriched: 0, reason: "trip not found" };
+    if (!full) { completed = true; return { enriched: 0, reason: "trip not found" }; }
 
     const destCity: string =
       typeof full.trip?.destCity === "string" ? full.trip.destCity : "";
@@ -670,11 +676,17 @@ export const enrichTripPlacesInternal = internalAction({
         if (uploadedImageId && !mutationStarted) {
           try { await ctx.storage.delete(uploadedImageId); } catch { /* retain for later inspection */ }
         }
-        /* one bad lookup shouldn't abort the batch */
+        // An external request or its persistence may have completed despite a
+        // lost response. Keep the claim instead of issuing another paid retry.
+        return { enriched, reason: "enrichment outcome needs review" };
       }
     }
 
+    completed = true;
     return { enriched };
+    } finally {
+      if (completed) await ctx.runMutation(internal.trips._releasePlaceEnrichment, { tripId, token });
+    }
   },
 });
 

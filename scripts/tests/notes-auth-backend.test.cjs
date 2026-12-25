@@ -74,6 +74,12 @@ test('data and wealth-action entry paths require a scoped credential on an isola
         const rejected = await Promise.all([ctx.runMutation(internal.trips._applyPlaceEnrichment, rejectedArgs), ctx.runMutation(internal.trips._applyPlaceEnrichment, rejectedArgs)]);
         return { results, replay, stillStored: !!(await ctx.storage.getUrl(uploadedImageId)), rejected, rejectedStored: !!(await ctx.storage.getUrl(rejectedId)) };
       }});
+      export const claimPlace = action({ args: { tripId: v.id('trips'), token: v.string() }, handler: async (ctx, args) => {
+        return await ctx.runMutation(internal.trips._claimPlaceEnrichment, args);
+      }});
+      export const releasePlace = action({ args: { tripId: v.id('trips'), token: v.string() }, handler: async (ctx, args) => {
+        return await ctx.runMutation(internal.trips._releasePlaceEnrichment, args);
+      }});
       export const applyPlace = action({ args: { tripId: v.id('trips'), itemId: v.id('tripItems') }, handler: async (ctx, { tripId, itemId }) => {
         return await ctx.runMutation(internal.trips._applyPlaceEnrichment, { tripId, itemId, expected: { title: 'Fixture', kind: 'place', destCity: '' }, patch: { link: 'https://provider.example/place' } });
       }});
@@ -172,6 +178,15 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,expectedRevision:0,vaultSession});
     const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
+    for (let i = 0; i < 5; i++) {
+      const a = `claim-a-${i}`, b = `claim-b-${i}`;
+      const claims = await Promise.all([client.action(anyApi.plannerFixture.claimPlace,{tripId:trip,token:a}), client.action(anyApi.plannerFixture.claimPlace,{tripId:trip,token:b})]);
+      assert.equal(claims.filter(claim => claim.claimed).length,1);
+      const winner = claims[0].claimed ? a : b;
+      assert.equal(await client.action(anyApi.plannerFixture.releasePlace,{tripId:trip,token:'wrong'}),false);
+      assert.equal((await client.action(anyApi.plannerFixture.claimPlace,{tripId:trip,token:'third'})).claimed,false);
+      assert.equal(await client.action(anyApi.plannerFixture.releasePlace,{tripId:trip,token:winner}),true);
+    }
     const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
     assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);
     const dataToken = crypto.randomBytes(32).toString('hex');

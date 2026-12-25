@@ -8,6 +8,83 @@ const modules = import.meta.glob("./**/*.*s");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("place enrichment concurrency", () => {
+  for (const firstEntry of ["public", "internal"] as const) {
+    it(`does not overlap provider lookups from ${firstEntry} and the sibling entry path`, async () => {
+      vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+      vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+      vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+      const c = convexTest(schema, modules), vaultSession = createVaultSession();
+      const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+      const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+      await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+      await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const fetchMock = vi.fn(async () => { await gate; return Response.json({ candidates: [] }); });
+      vi.stubGlobal("fetch", fetchMock);
+      const invoke = (entry: "public" | "internal") => entry === "public"
+        ? c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })
+        : c.action(internal.travelActions.enrichTripPlacesInternal, { tripId });
+      const first = invoke(firstEntry);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      const second = invoke(firstEntry === "public" ? "internal" : "public");
+      try {
+        const result = await Promise.race([second, new Promise<"timed-out">(resolve => setTimeout(() => resolve("timed-out"), 500))]);
+        expect(result).toEqual({ enriched: 0, reason: "enrichment already in progress" });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally { release(); await Promise.allSettled([first, second]); }
+    });
+  }
+  it("reads the updated itinerary after a completed run before issuing another provider call", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+    await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+    await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+    let step = 0;
+    const fetchMock = vi.fn(async () => {
+      step++;
+      if (step === 1) return Response.json({ candidates: [{ place_id: "synthetic-place" }] });
+      if (step === 2) return Response.json({ result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
+      return new Response("synthetic image bytes", { headers: { "content-type": "image/png" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })).enriched).toBe(1);
+    expect(await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId })).toEqual({ enriched: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds an uncertain provider failure and does not issue another lookup", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+    await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+    await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+    const fetchMock = vi.fn(async () => { throw new Error("Synthetic lost provider response"); });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })).toEqual({ enriched: 0, reason: "enrichment outcome needs review" });
+    expect(await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId })).toEqual({ enriched: 0, reason: "enrichment already in progress" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await c.mutation(internal.trips._releasePlaceEnrichment, { tripId, token: "wrong-token" })).toBe(false);
+    expect(await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })).toEqual({ enriched: 0, reason: "enrichment already in progress" });
+  });
+
+  it("releases a no-key run so a later configured attempt can proceed", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+    vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    expect(await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId })).toEqual({ enriched: 0, reason: "GOOGLE_PLACES_API_KEY absent" });
+    expect(await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId })).toEqual({ enriched: 0, reason: "GOOGLE_PLACES_API_KEY absent" });
+  });
+
   it("keeps an accepted upload when its mutation is replayed after an edit", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     const c = convexTest(schema, modules), vaultSession = createVaultSession();
