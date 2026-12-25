@@ -44,7 +44,8 @@ import { CalendarExportControl } from "@/components/travel/calendar-export-contr
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { WidgetSlot } from "../widget-slot";
-import { BudgetControl, nightsBetween } from "@/components/travel/budget-control";
+import { BudgetControl } from "@/components/travel/budget-control";
+import { TripPanel } from "@/components/travel/trip-panel";
 import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
 import { PlaceEnrichmentStatus } from "@/components/travel/place-enrichment-status";
 import { Badge } from "@/components/ui/badge";
@@ -493,69 +494,6 @@ function DateRange({
 }
 
 
-function TripPanel({ tripId }: { tripId: Id<"trips"> | null }) {
-  const full = useQuery(api.trips.getFull, tripId ? { tripId } : "skip") as
-    | { trip: Trip; days: TripDay[]; items: TripItem[] }
-    | null
-    | undefined;
-  const stays = useQuery(api.tripExtras.listStays, tripId ? { tripId } : "skip") as
-    | Array<{ priceGbp?: number; checkIn?: string; checkOut?: string }>
-    | undefined;
-  const flights = useQuery(
-    api.tripExtras.listFlights,
-    tripId ? { tripId } : "skip",
-  ) as Array<{ priceGbp?: number }> | undefined;
-
-  const trip = full?.trip;
-  const nights = nightsBetween(trip?.startDate, trip?.endDate);
-  const total =
-    (full?.items ?? []).reduce((s, it) => s + (it.priceGbp ?? 0), 0) +
-    (stays ?? []).reduce(
-      (s, x) =>
-        s + (x.priceGbp ?? 0) * (nightsBetween(x.checkIn, x.checkOut) || nights || 1),
-      0,
-    ) +
-    (flights ?? []).reduce((s, x) => s + (x.priceGbp ?? 0), 0);
-
-  return (
-    <div className="space-y-3">
-      {trip && (
-        <BudgetControl
-          key={trip._id}
-          tripId={trip._id}
-          total={total}
-          subLabel={nights ? `${nights} nights` : undefined}
-        />
-      )}
-      <div className="rounded-xl border border-rule-soft/50 bg-ink-2/30 p-5 text-center space-y-3">
-      <Globe2 className="mx-auto h-6 w-6 text-brass/70" />
-      <div className="space-y-1">
-        <p className="text-sm font-display text-paper">Expanded Trip Planner</p>
-        <p className="text-[12px] text-paper-faint mx-auto max-w-sm">
-          Full-screen overview, map, itinerary, to-dos &amp; notes for the
-          selected trip.
-        </p>
-      </div>
-      {tripId ? (
-        <Link
-          href={`/travel/${tripId}`}
-          className="mx-auto flex w-fit items-center gap-1.5 rounded-lg border border-brass/40 bg-brass/10 px-3 py-1.5 text-[12px] font-mono uppercase tracking-[0.14em] text-brass hover:bg-brass/20 transition-colors"
-        >
-          <Maximize2 className="h-3.5 w-3.5" /> Open
-        </Link>
-      ) : (
-        <button
-          type="button"
-          disabled
-          className="mx-auto flex items-center gap-1.5 rounded-lg border border-rule-soft/40 bg-ink-2/40 px-3 py-1.5 text-[12px] font-mono uppercase tracking-[0.14em] text-paper-faint opacity-50 cursor-not-allowed"
-        >
-          <Maximize2 className="h-3.5 w-3.5" /> Select a trip first
-        </button>
-      )}
-      </div>
-    </div>
-  );
-}
 
 // ── Main widget ────────────────────────────────────────────────────────────
 export function TravelWidget() {
