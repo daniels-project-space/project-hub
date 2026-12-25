@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { createVaultSession } from "../src/lib/vault-control";
-import { refreshPricesInternal } from "./wealthActions";
+import { refreshCryptoInternal, refreshPricesInternal } from "./wealthActions";
+import { getFunctionName } from "convex/server";
 
 const modules = import.meta.glob("./**/*.*s");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -148,5 +149,94 @@ describe("wealth refresh authorization", () => {
     expect(await c.run(async (ctx) => ctx.db.get(ids.lump))).toBeNull();
     const rows = await c.run(async (ctx) => ctx.db.query("assets").collect());
     expect(rows.map((row) => row.label).sort()).toEqual(["BTC (Coinbase)", "USDC (Coinbase)"]);
+  });
+});
+
+describe("price refresh revision parity", () => {
+  it("preserves newer manual edits for every asset category and refreshes current revisions", async () => {
+    vi.stubEnv("VAULT_ROOT_TOKEN", "r".repeat(40));
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith("https://data-asg.goldprice.org/")) {
+        if (first) { first = false; entered(); await gate; }
+        return Response.json({ items: [{ xauPrice: 100 }] });
+      }
+      if (url.startsWith("https://api.frankfurter.app/")) return Response.json({ rates: { GBP: 0.8 } });
+      if (url.startsWith("https://query1.finance.yahoo.com/")) return Response.json({ chart: { result: [{ meta: { regularMarketPrice: 10 } }] } });
+      throw new Error("Unexpected request in synthetic fixture");
+    }));
+    const c = convexTest(schema, modules), vaultToken = "r".repeat(40);
+    const ids = await c.run(async ctx => {
+      const fixtures = [
+        { category: "stocks" as const, label: "Stocks", quantity: 2, externalRef: "FIX" },
+        { category: "gold" as const, label: "Gold", quantity: 3 },
+        { category: "cash" as const, label: "Cash", balanceNative: 4 },
+        { category: "property" as const, label: "Property", balanceNative: 5 },
+        { category: "inventory" as const, label: "Inventory", balanceNative: 6 },
+      ];
+      return await Promise.all(fixtures.map(row => ctx.db.insert("assets", { ...row, source: "manual", currency: "GBP", lastValueGBP: 1 })));
+    });
+    const refresh = c.action(internal.wealthActions.refreshPricesInternal, {});
+    await started;
+    for (const [index, label] of ["Stocks", "Gold", "Cash", "Property", "Inventory"].entries()) {
+      await c.mutation(api.wealth.setManualAssetValue, { vaultToken, label, valueGBP: 100 + index });
+    }
+    release();
+    const stale = await refresh;
+    expect(stale.updated).toBe(0);
+    expect(stale.errors.filter(error => error.includes("refresh failed"))).toHaveLength(5);
+    for (const [index, id] of ids.entries()) expect((await c.run(ctx => ctx.db.get(id)))?.lastValueGBP).toBe(100 + index);
+    const current = await c.action(internal.wealthActions.refreshPricesInternal, {});
+    expect(current.updated).toBe(5);
+    for (const id of ids) expect((await c.run(ctx => ctx.db.get(id)))?.revision).toBe(2);
+  });
+});
+
+
+describe("refresh cleanup revision parity", () => {
+  it("preserves both auto and manual assets edited after cleanup selected them", async () => {
+    vi.stubEnv("VAULT_ROOT_TOKEN", "r".repeat(40));
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/v3/brokerage/portfolios")) return Response.json({ portfolios: [{ uuid: "fixture" }] });
+      if (url.endsWith("/api/v3/brokerage/portfolios/fixture")) return Response.json({ breakdown: { spot_positions: [
+        { asset: "BTC", total_balance_crypto: 1, is_cash: false }, { asset: "USDC", total_balance_crypto: 2, is_cash: true },
+      ] } });
+      if (url.startsWith("https://api.coingecko.com/api/v3/simple/price")) return Response.json({ bitcoin: { gbp: 10 }, "usd-coin": { gbp: 1 } });
+      throw new Error("Unexpected request in synthetic fixture");
+    }));
+    const c = convexTest(schema, modules);
+    const ids = await c.run(async ctx => {
+      for (const [keyName, value] of [["COINBASE_API_KEY", "fixture"], ["COINBASE_API_SECRET", Buffer.alloc(32, 7).toString("base64")]]) {
+        await ctx.db.insert("secrets", { service: "coinbase", keyName, value, scopes: [], aliases: [], sourceFiles: [] });
+      }
+      return {
+        auto: await ctx.db.insert("assets", { category: "crypto", label: "USDC (Coinbase)", source: "auto", currency: "USDC", lastValueGBP: 1 }),
+        manual: await ctx.db.insert("assets", { category: "crypto", label: "Coinbase", source: "manual", currency: "GBP", lastValueGBP: 10 }),
+      };
+    });
+    const cleanupIds: string[] = [];
+    const ctx = {
+      runQuery: async (ref: Parameters<typeof getFunctionName>[0], args: object) => c.query(ref as never, args as never),
+      runMutation: async (ref: Parameters<typeof getFunctionName>[0], args: { id?: string }) => {
+        if (getFunctionName(ref) === "wealth:_removeAssetForRefresh") {
+          cleanupIds.push(args.id!);
+          if (args.id === ids.auto) await c.mutation(internal.wealth._upsertAutoAsset, { category: "crypto", label: "USDC (Coinbase)", currency: "USDC", newValueGBP: 7 });
+          if (args.id === ids.manual) await c.mutation(api.wealth.setManualAssetValue, { vaultToken: "r".repeat(40), label: "Coinbase", category: "crypto", valueGBP: 20 });
+        }
+        return c.mutation(ref as never, args as never);
+      },
+    };
+    const action = refreshCryptoInternal as unknown as { _handler: (context: typeof ctx, args: object) => Promise<{ updated: number; errors: string[] }> };
+    const result = await action._handler(ctx, {});
+    expect(cleanupIds).toEqual([ids.auto, ids.manual]);
+    expect((await c.run(inner => inner.db.get(ids.auto)))?.lastValueGBP).toBe(7);
+    expect((await c.run(inner => inner.db.get(ids.manual)))?.lastValueGBP).toBe(20);
+    expect(result.errors.filter(error => error.includes("could not retire"))).toHaveLength(2);
+    expect(result.errors.some(error => error.startsWith("retired manual"))).toBe(false);
   });
 });

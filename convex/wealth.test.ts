@@ -295,3 +295,15 @@ it("advances the savings revision when month-end banking changes it", async () =
     expect(row?.revision).toBe(1);
   } finally { vi.useRealTimers(); }
 });
+
+describe("refresh asset cleanup", () => {
+  it("does not remove an asset changed after it was selected for cleanup", async () => {
+    const c = t();
+    const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "crypto", label: "Coinbase", lastValueGBP: 20 });
+    await c.mutation(api.wealth.setManualAssetValue, { vaultToken: ROOT_TOKEN, label: "Coinbase", category: "crypto", valueGBP: 21 });
+    await expect(c.mutation(internal.wealth._removeAssetForRefresh, { id, expectedRevision: 0 })).rejects.toThrow("changed");
+    expect((await c.run(ctx => ctx.db.get(id)))?.lastValueGBP).toBe(21);
+    await c.mutation(internal.wealth._removeAssetForRefresh, { id, expectedRevision: 1 });
+    expect(await c.run(ctx => ctx.db.get(id))).toBeNull();
+  });
+});

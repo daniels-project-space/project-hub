@@ -84,7 +84,7 @@ describe("private wealth write authorization", () => {
     await c.mutation(api.wealth.importSnapshot, { ts: 1, totalGBP: 1, vaultSession });
     await c.mutation(api.wealth.importSnapshots, { rows: [], vaultSession });
     await c.mutation(api.wealth.checkinSavings, { valueGBP: 1, vaultSession });
-    await c.mutation(internal.wealth._removeAssetForRefresh, { id: asset });
+    await c.mutation(internal.wealth._removeAssetForRefresh, { id: asset, expectedRevision: 1 });
     expect(await c.run(async (ctx) => ctx.db.get(asset))).toBeNull();
     const other = await c.mutation(api.wealth.upsertAsset, { category: "property", label: "Other", vaultSession });
     await c.mutation(api.wealth.removeAsset, { id: other, vaultSession });

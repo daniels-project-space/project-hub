@@ -1177,8 +1177,16 @@ export const removeAsset = mutation({
 
 // Scheduled refresh is already an internal operation and never carries an owner credential.
 export const _removeAssetForRefresh = internalMutation({
-  args: { id: v.id("assets") },
-  handler: async (ctx, { id }) => await removeAssetRow(ctx, id),
+  args: { id: v.id("assets"), expectedRevision: v.number() },
+  handler: async (ctx, { id, expectedRevision }) => {
+    const current = await ctx.db.get(id);
+    if (!current) throw new Error("Asset no longer exists.");
+    const revision = current.revision ?? 0;
+    if (!Number.isSafeInteger(revision) || revision < 0 || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || revision !== expectedRevision) {
+      throw new Error("Asset changed since it was read.");
+    }
+    return await removeAssetRow(ctx, id);
+  },
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

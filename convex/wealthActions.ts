@@ -406,7 +406,9 @@ export const refreshCryptoInternal = internalAction({
         (a) => a.category === "crypto" && a.source === "auto" && a.label === label,
       );
       if (staleCrypto) {
-        await ctx.runMutation(internal.wealth._removeAssetForRefresh, { id: staleCrypto._id });
+        try {
+          await ctx.runMutation(internal.wealth._removeAssetForRefresh, { id: staleCrypto._id, expectedRevision: staleCrypto.revision ?? 0 });
+        } catch { errors.push(`could not retire ${label}; verify the current asset`); }
       }
     }
 
@@ -425,10 +427,12 @@ export const refreshCryptoInternal = internalAction({
           (a.label ?? "").trim().toLowerCase() === "coinbase",
       );
       if (lump) {
-        await ctx.runMutation(internal.wealth._removeAssetForRefresh, { id: lump._id });
-        errors.push(
-          `retired manual "Coinbase" lump (£${Math.round(lump.lastValueGBP ?? 0)}) — replaced by live per-symbol balances`,
-        );
+        try {
+          await ctx.runMutation(internal.wealth._removeAssetForRefresh, { id: lump._id, expectedRevision: lump.revision ?? 0 });
+          errors.push(
+            `retired manual "Coinbase" lump (£${Math.round(lump.lastValueGBP ?? 0)}) — replaced by live per-symbol balances`,
+          );
+        } catch { errors.push('could not retire manual Coinbase asset; verify the current asset'); }
       }
     }
     return { updated, errors };
