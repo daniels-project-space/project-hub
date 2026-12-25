@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ setCash: vi.fn() }));
-vi.mock("convex/react", () => ({ useMutation: () => state.setCash }));
+vi.mock("@/lib/hub-react", () => ({ useHubMutation: () => state.setCash }));
 import { CashEditButton } from "./wealth-widget";
 import type { Id } from "../../../convex/_generated/dataModel";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

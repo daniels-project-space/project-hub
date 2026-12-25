@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Id } from "../../../convex/_generated/dataModel";
 const state = vi.hoisted(() => ({ setValue: vi.fn() }));
-vi.mock("convex/react", () => ({ useMutation: () => state.setValue }));
+vi.mock("@/lib/hub-react", () => ({ useHubMutation: () => state.setValue }));
 import { EditValueButton, SavingsCheckinCard } from "./wealth-widget";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const id = "asset-fixture" as Id<"assets">;

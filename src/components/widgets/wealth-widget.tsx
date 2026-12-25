@@ -30,7 +30,7 @@ import {
   Check,
   Home,
 } from "lucide-react";
-import { useQuery, useMutation, useAction } from "convex/react";
+import { useHubQuery, useHubMutation, useHubAction } from "@/lib/hub-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 type AssetTarget = { id: Id<"assets">; revision: number } | null;
@@ -211,12 +211,12 @@ function fmtDate(ts: number): string {
 }
 
 export function WealthWidget() {
-  const wealth = useQuery(api.wealth.getWealth);
-  const prices = useQuery(api.wealth.getLivePrices);
+  const { data: wealth, error: wealthError } = useHubQuery(api.wealth.getWealth);
+  const { data: prices, error: pricesError } = useHubQuery(api.wealth.getLivePrices);
   // Phase 16: rental revenue cache. (Margin net equity still rolls into net
   // worth server-side, but is now shown folded into the Binance tile — no
   // separate tracker, so getMarginPositions is no longer fetched here.)
-  const rental = useQuery(api.wealth.getRentalRevenue);
+  const { data: rental, error: rentalError } = useHubQuery(api.wealth.getRentalRevenue);
 
   // Privacy blur. Default follows the `blurAmountsDefault` setting (Pass 1).
   // Start `false` for a deterministic SSR/first paint (no hydration mismatch),
@@ -256,10 +256,10 @@ export function WealthWidget() {
   const [range, setRange] = useState<Range>("1M");
   const [mode, setMode] = useState<"gbp" | "pct">("gbp");
 
-  const cardHistory = useQuery(api.wealth.getHistory, { range });
+  const { data: cardHistory, error: cardHistoryError } = useHubQuery(api.wealth.getHistory, { range });
   // Monthly Revolut savings check-in (due from the 5th until answered).
-  const checkin = useQuery(api.wealth.getSavingsCheckin);
-  const saveCheckin = useMutation(api.wealth.checkinSavings);
+  const { data: checkin, error: checkinError } = useHubQuery(api.wealth.getSavingsCheckin);
+  const saveCheckin = useHubMutation(api.wealth.checkinSavings);
 
   const loading = wealth === undefined;
   // Drive the headline from the FRESH intraday total (Phase A `currentTotalGBP`
@@ -370,6 +370,7 @@ export function WealthWidget() {
           <button
             type="button"
             aria-label="History"
+            disabled={loading}
             onClick={() => setHistoryOpen(true)}
             className="p-1 rounded text-paper-faint hover:text-paper"
           >
@@ -378,6 +379,7 @@ export function WealthWidget() {
           <button
             type="button"
             aria-label="Edit assets"
+            disabled={loading}
             onClick={() => setEditing(true)}
             className="p-1 rounded text-paper-faint hover:text-paper"
           >
@@ -390,11 +392,12 @@ export function WealthWidget() {
         {loading ? (
           <EmptyState
             icon={<Wallet className="w-6 h-6" />}
-            title="Loading net worth…"
-            hint="Pulling assets + live prices"
+            title={wealthError ?? "Loading net worth…"}
+            hint={wealthError ? "Sign in or reconnect to view financial data." : "Pulling assets + live prices"}
           />
         ) : (
           <>
+            {(pricesError || rentalError || cardHistoryError || checkinError) && <p role="alert" className="font-mono text-[10px] text-amber">Some financial data could not be loaded. Reconnect to see the latest information.</p>}
             {checkin && (
               <SavingsCheckinCard
                 due={checkin.due}
@@ -441,12 +444,12 @@ export function WealthWidget() {
                     </p>
                   )}
                   <p className="mt-2 flex items-center gap-2">
-                    <Badge tone={up ? "emerald" : "rose"}>
+                    {cardHistory !== undefined && <Badge tone={up ? "emerald" : "rose"}>
                       {up ? "▲" : "▼"} {up ? "+" : ""}
                       {mode === "gbp"
                         ? gbp(spark.delta, hidden)
                         : `${spark.deltaPct.toFixed(1)}%`}
-                    </Badge>
+                    </Badge>}
                     <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-paper-faint">
                       {range}
                     </span>
@@ -529,7 +532,7 @@ export function WealthWidget() {
                       onClick={() => openDrill("binance")}
                       onHide={() => hideTile(cat)}
                       badge={
-                        <DeltaBadge delta={series.delta} deltaPct={series.deltaPct} />
+                        cardHistory !== undefined ? <DeltaBadge delta={series.delta} deltaPct={series.deltaPct} /> : undefined
                       }
                       sub={
                         <span className="flex flex-col gap-0.5">
@@ -576,7 +579,7 @@ export function WealthWidget() {
                     onClick={() => openDrill(cat)}
                     onHide={() => hideTile(cat)}
                     badge={
-                      <DeltaBadge delta={series.delta} deltaPct={series.deltaPct} />
+                      cardHistory !== undefined ? <DeltaBadge delta={series.delta} deltaPct={series.deltaPct} /> : undefined
                     }
                     sub={
                       <span className="flex flex-col gap-0.5">
@@ -718,7 +721,7 @@ export function WealthWidget() {
       </div>
 
       <HistorySheet
-        open={historyOpen}
+        open={historyOpen && !loading}
         onClose={() => {
           setHistoryOpen(false);
           setDrillCat(null);
@@ -732,7 +735,7 @@ export function WealthWidget() {
         setFocusCat={setDrillCat}
         usdPerGbp={usdPerGbp}
       />
-      <EditSheet open={editing} onClose={() => setEditing(false)} />
+      <EditSheet open={editing && !loading} onClose={() => setEditing(false)} />
     </WidgetSlot>
   );
 }
@@ -763,8 +766,8 @@ function HistorySheet({
   setFocusCat: (c: DisplayCategory | null) => void;
   usdPerGbp: number | null;
 }) {
-  const history = useQuery(api.wealth.getHistory, open ? { range } : "skip");
-  const wealth = useQuery(api.wealth.getWealth, open ? {} : "skip");
+  const { data: history, error: historyError } = useHubQuery(api.wealth.getHistory, open ? { range } : "skip");
+  const { data: wealth, error: wealthError } = useHubQuery(api.wealth.getWealth, open ? {} : "skip");
 
   // Freshest CURRENT value to append as the chart's trailing point: the live
   // per-category total when drilled-in, else the live net-worth total
@@ -849,7 +852,7 @@ function HistorySheet({
       side="center"
       className="max-w-3xl w-[min(94vw,760px)]"
     >
-      <div className="space-y-5">
+      {history === undefined || wealth === undefined ? <p role="status">{historyError || wealthError || "Loading history…"}</p> : <div className="space-y-5">
         {/* header: big value + delta */}
         <div className="flex items-end justify-between">
           <div>
@@ -994,7 +997,7 @@ function HistorySheet({
             )}
           </>
         )}
-      </div>
+      </div>}
     </Sheet>
   );
 }
@@ -1012,14 +1015,17 @@ const BLANK = {
 };
 
 function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const wealth = useQuery(api.wealth.getWealth, open ? {} : "skip");
-  const upsert = useMutation(api.wealth.upsertAsset);
-  const remove = useMutation(api.wealth.removeAsset);
-  const refreshAll = useAction(api.wealthActions.refreshAll);
+  const { data: wealth, error: wealthError } = useHubQuery(api.wealth.getWealth, open ? {} : "skip");
+  const upsert = useHubMutation(api.wealth.upsertAsset);
+  const remove = useHubMutation(api.wealth.removeAsset);
+  const refreshAll = useHubAction(api.wealthActions.refreshAll);
 
   const [form, setForm] = useState(BLANK);
   const [busy, setBusy] = useState(false);
   const [operationError, setOperationError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createUncertain, setCreateUncertain] = useState(false);
+  const createInFlight = useRef(false);
 
   const manualAssets = useMemo(() => {
     const out: any[] = [];
@@ -1033,22 +1039,28 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
 
   const submit = async () => {
-    if (!form.label.trim()) return;
-    await upsert({
-      category: form.category,
-      label: form.label.trim(),
-      quantity: num(form.quantity),
-      balanceNative: num(form.balanceNative),
-      currency: form.currency || "GBP",
-      externalRef: form.externalRef.trim() || undefined,
-      lastValueGBP: num(form.lastValueGBP),
-    });
-    setForm(BLANK);
+    if (!wealth || !form.label.trim() || createInFlight.current || createUncertain) return;
+    createInFlight.current = true; setCreating(true); setOperationError("");
+    try {
+      await upsert({
+        category: form.category,
+        label: form.label.trim(),
+        quantity: num(form.quantity),
+        balanceNative: num(form.balanceNative),
+        currency: form.currency || "GBP",
+        externalRef: form.externalRef.trim() || undefined,
+        lastValueGBP: num(form.lastValueGBP),
+      });
+      setForm(BLANK);
+    } catch {
+      setCreateUncertain(true);
+      setOperationError("Creation could not be confirmed. Review the current assets before trying again.");
+    } finally { createInFlight.current = false; setCreating(false); }
   };
 
   return (
     <Sheet open={open} onClose={onClose} title="Edit Assets" side="right">
-      <div className="space-y-4 w-[min(92vw,440px)]">
+      {wealth === undefined ? <p role="status">{wealthError || "Loading assets…"}</p> : <div className="space-y-4 w-[min(92vw,440px)]">
         {operationError && <p role="alert" className="text-amber">{operationError}</p>}
         <button
           type="button"
@@ -1056,7 +1068,13 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
           onClick={async () => {
             setBusy(true);
             try {
-              await refreshAll({});
+              setOperationError("");
+              const result = await refreshAll({});
+              if (result.crypto?.errors?.length || result.prices?.errors?.length) {
+                setOperationError("Some values could not be refreshed. Review the current values before trying again.");
+              }
+            } catch {
+              setOperationError("Refresh could not be confirmed. Review current values before trying again.");
             } finally {
               setBusy(false);
             }
@@ -1124,6 +1142,7 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
           <button
             type="button"
             onClick={submit}
+            disabled={creating || createUncertain}
             className="px-3 py-1.5 rounded bg-emerald-soft/20 text-emerald-soft font-mono text-[10px] uppercase tracking-[0.18em]"
           >
             Save asset
@@ -1176,7 +1195,7 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
         >
           <X className="w-3.5 h-3.5" /> Close
         </button>
-      </div>
+      </div>}
     </Sheet>
   );
 }
@@ -1193,7 +1212,7 @@ export function EditValueButton({
 }: {
   asset: { _id: Id<"assets">; revision: number; label: string; category: string; lastValueGBP: number | null };
 }) {
-  const setValue = useMutation(api.wealth.setManualAssetValue);
+  const setValue = useHubMutation(api.wealth.setManualAssetValue);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1287,7 +1306,7 @@ export function EditValueButton({
 export function CashEditButton({ cashAssets }: { cashAssets: Array<{ _id: Id<"assets">; revision: number; label: string; source?: string; lastValueGBP?: number | null }> }) {
   const matches = cashAssets.filter((asset) => asset.source === "manual" && asset.label === "Cash");
   const currentValue = matches.length ? (matches[0].lastValueGBP ?? null) : 0;
-  const setCash = useMutation(api.wealth.setCashValue);
+  const setCash = useHubMutation(api.wealth.setCashValue);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1471,10 +1490,10 @@ export function SavingsCheckinCard({
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const original = useRef<AssetTarget | undefined>(undefined);
+  const [original, setOriginal] = useState<AssetTarget | undefined>(undefined);
   const parsed = parseFloat(val.replace(/,/g, ""));
   const valid = Number.isFinite(parsed) && parsed >= 0;
-  if (!due && original.current === undefined) return null;
+  if (!due && original === undefined) return null;
   return (
     <Card className="border-amber/40">
       <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-amber">
@@ -1491,7 +1510,7 @@ export function SavingsCheckinCard({
           type="text"
           inputMode="decimal"
           value={val}
-          onChange={(e) => { if (original.current === undefined) original.current = target; setVal(e.target.value); }}
+          onChange={(e) => { if (original === undefined) setOriginal(target); setVal(e.target.value); }}
           placeholder="0.00"
           className="flex-1 min-w-0 bg-ink-3/60 border border-rule-soft/60 rounded-md px-2.5 py-1.5 font-mono text-sm tabular-nums text-paper focus:outline-none focus:border-amber/50"
         />
@@ -1499,9 +1518,9 @@ export function SavingsCheckinCard({
           type="button"
           disabled={!valid || busy}
           onClick={async () => {
-            if (!valid || busy || original.current === undefined) return;
+            if (!valid || busy || original === undefined) return;
             setBusy(true); setError("");
-            try { await onSave(parsed, original.current); original.current = undefined; setVal(""); }
+            try { await onSave(parsed, original); setOriginal(undefined); setVal(""); }
             catch { setError("The change could not be confirmed. Review the current savings value before trying again."); }
             finally { setBusy(false); }
           }}
