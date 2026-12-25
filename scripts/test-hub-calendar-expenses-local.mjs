@@ -103,6 +103,35 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       }
     }
     console.log('Forty real-backend update/update and update/delete races passed.');
+    const activeHunts=[];
+    for(let i=0;i<9;i++) activeHunts.push(await client.mutation(anyApi.hunts.add,{query:`Synthetic capacity ${i}`,vaultSession:session}));
+    const paused=[];
+    for(let i=0;i<2;i++) {
+      const id=await client.mutation(anyApi.hunts.add,{query:`Synthetic paused ${i}`,vaultSession:session});
+      await client.mutation(anyApi.hunts.update,{id,active:false,vaultSession:session});
+      paused.push(id);
+    }
+    for(let i=0;i<5;i++) {
+      const outcomes=await Promise.allSettled([
+        client.mutation(anyApi.hunts.update,{id:paused[0],active:true,vaultSession:session}),
+        rival.mutation(anyApi.hunts.update,{id:paused[1],active:true,vaultSession:session}),
+      ]);
+      assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
+      let all=await client.query(anyApi.hunts.list,{vaultSession:session});
+      assert.equal(all.filter(h=>h.active).length,10);
+      await client.mutation(anyApi.hunts.update,{id:outcomes[0].status==='fulfilled'?paused[0]:paused[1],active:false,vaultSession:session});
+      const addOrResume=await Promise.allSettled([
+        client.mutation(anyApi.hunts.update,{id:paused[0],active:true,vaultSession:session}),
+        rival.mutation(anyApi.hunts.add,{query:'Synthetic add race',vaultSession:session}),
+      ]);
+      assert.equal(addOrResume.filter(r=>r.status==='fulfilled').length,1);
+      all=await client.query(anyApi.hunts.list,{vaultSession:session});
+      assert.equal(all.filter(h=>h.active).length,10);
+      if(addOrResume[0].status==='fulfilled') await client.mutation(anyApi.hunts.update,{id:paused[0],active:false,vaultSession:session});
+      else await client.mutation(anyApi.hunts.remove,{id:addOrResume[1].value,vaultSession:session});
+    }
+    for(const id of [...activeHunts,...paused]) await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
+    console.log('Ten concurrent hunt-capacity races passed without provider calls.');
     const nextEnv={PATH:process.env.PATH,HOME:tmp,NODE_ENV:'development',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_CONVEX_URL:url,PROJECT_HUB_VAULT_SESSION_SECRET:sessionSecret,NEXT_FONT_GOOGLE_MOCKED_RESPONSES:fontFixture};
     next=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--webpack','--hostname','127.0.0.1','--port',String(web)],{cwd:app,env:nextEnv,stdio:'ignore',detached:true});
     await until(async()=>{if(next.exitCode!==null)throw Error('Next exited');try{return(await fetch(origin+'/api/vault/session')).ok}catch{return false}},'local Next',900);

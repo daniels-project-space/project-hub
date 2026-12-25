@@ -19,6 +19,7 @@ import {
   action,
   internalQuery,
   internalMutation,
+  type MutationCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { requireHubDataAccess, requireHubHuntAction } from "./vaultAuth";
@@ -29,6 +30,12 @@ const MAX_ACTIVE = 10; // aria parity
 const DEFAULT_SCHEDULE = "0 9 * * *"; // aria default (daily 9am)
 const DEFAULT_MAX_RUNS = 30; // aria default
 const RESULT_MAX = 500;
+
+/** Called in the same transaction that activates a hunt. */
+async function assertHuntCapacity(ctx: MutationCtx): Promise<void> {
+  const active = await ctx.db.query("hunts").withIndex("by_active", q => q.eq("active", true)).take(MAX_ACTIVE);
+  if (active.length >= MAX_ACTIVE) throw new Error(`Max ${MAX_ACTIVE} active hunts. Remove or pause one first.`);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Schedule helpers — map an aria-style cron string to a check cadence (ms).
@@ -76,15 +83,7 @@ export const add = mutation({
   handler: async (ctx, args) => {
     await requireHubDataAccess(ctx, args, true);
     await requireHubHuntAction(ctx, args);
-    const activeCount = (
-      await ctx.db
-        .query("hunts")
-        .withIndex("by_active", (q) => q.eq("active", true))
-        .collect()
-    ).length;
-    if (activeCount >= MAX_ACTIVE) {
-      throw new Error(`Max ${MAX_ACTIVE} active hunts. Remove one first.`);
-    }
+    await assertHuntCapacity(ctx);
     const q = args.query.trim();
     if (!q) throw new Error("hunt query required");
     return await ctx.db.insert("hunts", {
@@ -113,6 +112,11 @@ export const update = mutation({
   handler: async (ctx, { id, active, schedule, maxRuns, criteria, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await requireHubHuntAction(ctx, { vaultToken, vaultSession });
+    if (active === true) {
+      const current = await ctx.db.get(id);
+      if (!current) throw new Error("Hunt not found.");
+      if (!current.active) await assertHuntCapacity(ctx);
+    }
     const patch: Record<string, unknown> = {};
     if (active !== undefined) patch.active = active;
     if (schedule !== undefined) patch.schedule = schedule;

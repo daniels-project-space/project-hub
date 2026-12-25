@@ -8,6 +8,22 @@ const modules = import.meta.glob("./**/*.*s");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("hunt and alert authorization", () => {
+  it("enforces the active-hunt limit when resuming as well as when adding", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const ids = await Promise.all(Array.from({ length: 10 }, (_, i) => c.mutation(api.hunts.add, { query: `Fixture ${i}`, vaultSession })));
+    await c.mutation(api.hunts.update, { id: ids[0], active: false, vaultSession });
+    await c.mutation(api.hunts.add, { query: "Replacement", vaultSession });
+    await expect(c.mutation(api.hunts.add, { query: "Extra", vaultSession })).rejects.toThrow("Max 10");
+    await expect(c.mutation(api.hunts.update, { id: ids[0], active: true, vaultSession })).rejects.toThrow("Max 10");
+    const rows = await c.query(api.hunts.list, { vaultSession });
+    expect(rows.filter(row => row.active)).toHaveLength(10);
+    expect(rows.find(row => row._id === ids[0])?.active).toBe(false);
+    await c.mutation(api.hunts.update, { id: ids[1], active: true, vaultSession }); // Idempotent at the limit.
+    await c.mutation(api.hunts.update, { id: ids[1], active: false, vaultSession });
+    await c.mutation(api.hunts.update, { id: ids[0], active: true, vaultSession });
+    expect((await c.query(api.hunts.list, { vaultSession })).filter(row => row.active)).toHaveLength(10);
+  });
   it("rejects anonymous data access and paid-capable hunt entry points", async () => {
     const fetch = vi.fn(() => { throw new Error("External requests forbidden in fixture"); });
     vi.stubGlobal("fetch", fetch);
