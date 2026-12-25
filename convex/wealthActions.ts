@@ -679,8 +679,8 @@ export const pollRentalRevenueCron = internalAction({
   handler: async (ctx): Promise<void> => {
     try {
       await ctx.runAction(internal.wealthActions.pollRentalRevenueInternal, {});
-    } catch (e) {
-      console.warn("wealth.pollRentalRevenueCron failed", e);
+    } catch {
+      console.warn("wealth.pollRentalRevenueCron failed");
     }
   },
 });
@@ -767,8 +767,8 @@ export const pollMusicIncomeCron = internalAction({
   handler: async (ctx): Promise<void> => {
     try {
       await ctx.runAction(internal.wealthActions.pollMusicIncomeInternal, {});
-    } catch (e) {
-      console.warn("wealth.pollMusicIncomeCron failed", e);
+    } catch {
+      console.warn("wealth.pollMusicIncomeCron failed");
     }
   },
 });
@@ -783,8 +783,8 @@ export const snapshot = internalAction({
   handler: async (ctx): Promise<{ totalGBP: number }> => {
     try {
       await ctx.runAction(internal.wealthActions.refreshAllInternal, {});
-    } catch (e) {
-      console.warn("wealth.snapshot: refresh failed, snapshotting cached values", e);
+    } catch {
+      console.warn("wealth.snapshot: refresh failed, snapshotting cached values");
     }
     // Phase 17: no Binance margin auto-fetch (geo-blocked 451). Margin positions
     // are MANUAL now; their net equity rolls into the snapshot's "margin" category
@@ -793,8 +793,8 @@ export const snapshot = internalAction({
     let usdPerGbp: number | null = null;
     try {
       usdPerGbp = await ctx.runAction(internal.wealthActions.persistFxInternal, {});
-    } catch (e) {
-      console.warn("wealth.snapshot: FX persist failed", e);
+    } catch {
+      console.warn("wealth.snapshot: FX persist failed");
     }
     return await ctx.runMutation(internal.wealth._recordSnapshot, {
       usdPerGbp: usdPerGbp ?? undefined,
@@ -837,8 +837,8 @@ export const refreshLive = internalAction({
   handler: async (ctx): Promise<{ totalGBP: number; usdPerGbp: number | null }> => {
     try {
       await ctx.runAction(internal.wealthActions.refreshAllInternal, {});
-    } catch (e) {
-      console.warn("wealth.refreshLive: refresh failed, using cached values", e);
+    } catch {
+      console.warn("wealth.refreshLive: refresh failed, using cached values");
     }
     // Phase 17: no Binance margin auto-fetch (geo-blocked 451). Margin net equity
     // is rolled into the live total + synthetic "margin" category by _recordLive
@@ -846,8 +846,8 @@ export const refreshLive = internalAction({
     let usdPerGbp: number | null = null;
     try {
       usdPerGbp = await ctx.runAction(internal.wealthActions.persistFxInternal, {});
-    } catch (e) {
-      console.warn("wealth.refreshLive: FX persist failed", e);
+    } catch {
+      console.warn("wealth.refreshLive: FX persist failed");
     }
     const live = await ctx.runMutation(internal.wealth._recordLive, {
       usdPerGbp: usdPerGbp ?? undefined,
@@ -858,8 +858,8 @@ export const refreshLive = internalAction({
     // never breaks the price refresh.
     try {
       await ctx.runMutation(internal.alerts.checkAlerts, {});
-    } catch (e) {
-      console.warn("wealth.refreshLive: alert check failed", e);
+    } catch {
+      console.warn("wealth.refreshLive: alert check failed");
     }
     return live;
   },
