@@ -48,6 +48,7 @@ import {
   SkipForward,
 } from "lucide-react";
 import { useQuery, useMutation, useAction } from "convex/react";
+import { useHubMutation } from "@/lib/hub-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
@@ -175,6 +176,7 @@ const PROVIDER_MATCH: { key: string; label: string; test: RegExp; domain: string
 ];
 
 type TripLite = {
+  metadataRevision?: number;
   _id: Id<"trips">;
   title: string;
   startDate?: string;
@@ -1420,7 +1422,7 @@ export function TripsOverview({
   const legs = useQuery(api.tripExtras.listLegs, tripId ? { tripId } : "skip") as
     | { _id: string; city: string; transportMode?: string; routeDurationText?: string; routeDistanceText?: string }[]
     | undefined;
-  const updateTrip = useMutation(api.trips.update);
+  const updateTrip = useHubMutation(api.trips.update);
   const createTrip = useMutation(api.trips.create);
   const saveStay = useMutation(api.tripExtras.saveStay);
   const setLocked = useMutation(api.tripExtras.setStayLocked);
@@ -1435,6 +1437,13 @@ export function TripsOverview({
   const [results, setResults] = useState<StayOption[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchErr, setSearchErr] = useState<string | null>(null);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
+  const saveMetadata = (patch: Parameters<typeof updateTrip>[0]["patch"]) => {
+    if (!tripId || !trip) return;
+    setMetadataError(null);
+    void updateTrip({ tripId, patch, expectedMetadataRevision: trip.metadataRevision ?? 0 })
+      .catch(() => setMetadataError("Trip changes could not be confirmed. Review the current trip."));
+  };
   const [lockingName, setLockingName] = useState<string | null>(null);
   const [globeOpen, setGlobeOpen] = useState(false);
   const [journeyOpen, setJourneyOpen] = useState(false);
@@ -1949,6 +1958,7 @@ export function TripsOverview({
 
   return (
     <div className="space-y-3">
+      {metadataError && <p role="alert" className="text-[11px] text-amber-400/80">{metadataError}</p>}
       {/* ── year band + add trip + globe ──────────────────────────────────── */}
       <YearBand trips={trips} selectedId={tripId} onSelect={onSelectTrip} />
       <div className="flex items-center gap-2">
@@ -2043,20 +2053,20 @@ export function TripsOverview({
                     const durDays = oldS && oldE ? Math.max(1, Math.round((oldE.getTime() - oldS.getTime()) / 86_400_000)) : 7;
                     patch.endDate = addDays(v, durDays);
                   }
-                  void updateTrip({ tripId, patch });
+                  saveMetadata(patch);
                 }}
               />
               <span className="text-paper-faint">→</span>
               <DateField
                 value={trip.endDate ?? ""}
                 min={trip.startDate}
-                onChange={(v) => void updateTrip({ tripId, patch: { endDate: v } })}
+                onChange={(v) => saveMetadata({ endDate: v })}
               />
               <div className="flex items-center gap-1 rounded-md border border-rule-soft/60 bg-ink-3/60 px-2 py-1">
                 <Users className="h-3 w-3 text-paper-faint" />
-                <button type="button" onClick={() => void updateTrip({ tripId, patch: { travelers: Math.max(1, travelers - 1) } })} className="px-1 font-mono text-[12px] text-paper-faint hover:text-paper">−</button>
+                <button type="button" onClick={() => saveMetadata({ travelers: Math.max(1, travelers - 1) })} className="px-1 font-mono text-[12px] text-paper-faint hover:text-paper">−</button>
                 <span className="font-mono text-[11px] tabular-nums text-paper">{travelers}</span>
-                <button type="button" onClick={() => void updateTrip({ tripId, patch: { travelers: Math.min(9, travelers + 1) } })} className="px-1 font-mono text-[12px] text-paper-faint hover:text-paper">+</button>
+                <button type="button" onClick={() => saveMetadata({ travelers: Math.min(9, travelers + 1) })} className="px-1 font-mono text-[12px] text-paper-faint hover:text-paper">+</button>
               </div>
               {/* stay style: villas for Bali-likes, hotels for Turkey-likes */}
               <div className="flex items-center gap-0.5 rounded-md border border-rule-soft/60 bg-ink-3/60 p-0.5">
@@ -2064,7 +2074,7 @@ export function TripsOverview({
                   <button
                     key={st}
                     type="button"
-                    onClick={() => void updateTrip({ tripId, patch: { stayStyle: st } })}
+                    onClick={() => saveMetadata({ stayStyle: st })}
                     className={cn(
                       "rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors",
                       stayStyle === st ? "bg-brass/20 text-brass" : "text-paper-faint hover:text-paper",

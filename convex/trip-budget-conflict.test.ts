@@ -10,7 +10,7 @@ it("rejects stale and unversioned budget edits, permits exact replay, and preser
   const tripId = await c.mutation(api.trips.create, { title: "Synthetic trip", vaultToken });
   const update = (args: object) => c.mutation(api.trips.update as never, { tripId, vaultToken, ...args } as never);
   await update({ patch: { budgetGbp: 200 }, expectedBudgetRevision: 0 });
-  await update({ patch: { title: "Independent title" } });
+  await update({ patch: { title: "Independent title" }, expectedMetadataRevision: 0 });
   await expect(update({ patch: { budgetGbp: 50 }, expectedBudgetRevision: 0 })).rejects.toThrow();
   await expect(update({ patch: { budgetGbp: 50 } })).rejects.toThrow();
   await expect(update({ patch: { budgetGbp: 200 }, expectedBudgetRevision: 0 })).resolves.toBe(tripId);

@@ -235,13 +235,29 @@ export const create = mutation({
 
 /** Patch a trip's fields (only provided keys are written). */
 export const update = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator, expectedNotesRevision: v.optional(v.number()), expectedBudgetRevision: v.optional(v.number()) },
-  handler: async (ctx, { tripId, patch, expectedNotesRevision, expectedBudgetRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator, expectedNotesRevision: v.optional(v.number()), expectedBudgetRevision: v.optional(v.number()), expectedMetadataRevision: v.optional(v.number()) },
+  handler: async (ctx, { tripId, patch, expectedNotesRevision, expectedBudgetRevision, expectedMetadataRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("budgetGbp", patch.budgetGbp);
     assertFinite("destLat", patch.destLat);
     assertFinite("destLng", patch.destLng);
     const changes = definedOnly(patch);
+    const metadataKeys = Object.keys(changes).filter(key => key !== "notes" && key !== "budgetGbp");
+    if (metadataKeys.length) {
+      const current = await ctx.db.get(tripId), revision = current?.metadataRevision ?? 0;
+      if (!current || !Number.isSafeInteger(revision) || revision < 0 || !Number.isSafeInteger(expectedMetadataRevision) || expectedMetadataRevision! < 0) {
+        throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      }
+      const same = metadataKeys.every(key => JSON.stringify(current[key as keyof Doc<"trips">]) === JSON.stringify(changes[key]));
+      if (revision !== expectedMetadataRevision) {
+        if (revision === expectedMetadataRevision! + 1 && metadataKeys.length === Object.keys(changes).length && same) return tripId;
+        throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      }
+      if (!same) {
+        if (revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+        changes.metadataRevision = revision + 1;
+      }
+    }
     if (patch.notes !== undefined) {
       const current = await ctx.db.get(tripId);
       const revision = current?.notesRevision ?? 0;
@@ -311,10 +327,17 @@ export const setActive = mutation({
       .query("trips")
       .withIndex("by_active", (q) => q.eq("active", true))
       .collect();
+    const target = await ctx.db.get(tripId);
+    if (!target) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const bump = (trip: Doc<"trips">) => {
+      const revision = trip.metadataRevision ?? 0;
+      if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+      return revision + 1;
+    };
     for (const t of actives) {
-      if (t._id !== tripId) await ctx.db.patch(t._id, { active: false });
+      if (t._id !== tripId) await ctx.db.patch(t._id, { active: false, metadataRevision: bump(t) });
     }
-    await ctx.db.patch(tripId, { active: true });
+    if (!target.active) await ctx.db.patch(tripId, { active: true, metadataRevision: bump(target) });
     return tripId;
   },
 });

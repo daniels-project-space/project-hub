@@ -49,7 +49,7 @@ describe("planner draft transaction", () => {
       const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
       const draftId = (await c.mutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: "f".repeat(64) })).draftId;
       await c.mutation(internal.trips.savePlannerDraft, { draftId, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated" }] }] });
-      if (change === "update") await c.mutation(api.trips.update, { tripId, patch: { title: "Edited" }, vaultSession });
+      if (change === "update") await c.mutation(api.trips.update, { tripId, patch: { title: "Edited" }, expectedMetadataRevision: 0, vaultSession });
       else await c.mutation(api.trips.remove, { tripId, vaultSession });
       expect((await c.mutation(api.trips.applyPlannerDraft, { draftId, vaultSession })).applied).toBe(false);
       expect((await c.query(api.trips.listPlannerDrafts, { tripId, vaultSession }))[0]).toMatchObject({ state: "conflict", days: [{ items: [{ title: "Generated" }] }] });

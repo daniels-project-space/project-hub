@@ -247,6 +247,20 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       }
       await assert.rejects(client.mutation(anyApi.tripExtras.cancelLegAdd,{tripId:trip,city:'Unauthenticated',operationId:crypto.randomUUID()}),/Vault authentication required/);
     }
+    for (let i = 0; i < 10; i++) {
+      const metadataTrip = await client.mutation(anyApi.trips.create,{title:`Metadata race ${i}`,vaultSession});
+      const values = [['nature'],['restaurants']];
+      const attempts = await Promise.allSettled(values.map(categories => client.mutation(anyApi.trips.update,{tripId:metadataTrip,patch:{categories},expectedMetadataRevision:0,vaultSession})));
+      assert.equal(attempts.filter(result=>result.status==='fulfilled').length,1);
+      const winner = attempts.findIndex(result=>result.status==='fulfilled');
+      let row=(await client.query(anyApi.trips.getFull,{tripId:metadataTrip,vaultSession})).trip;
+      assert.deepEqual(row.categories,values[winner]); assert.equal(row.metadataRevision,1);
+      await client.mutation(anyApi.trips.update,{tripId:metadataTrip,patch:{categories:values[winner]},expectedMetadataRevision:0,vaultSession});
+      await client.mutation(anyApi.trips.update,{tripId:metadataTrip,patch:{budgetGbp:200},expectedBudgetRevision:0,vaultSession});
+      row=(await client.query(anyApi.trips.getFull,{tripId:metadataTrip,vaultSession})).trip;
+      assert.equal(row.metadataRevision,1); assert.equal(row.budgetRevision,1);
+      await client.mutation(anyApi.trips.remove,{tripId:metadataTrip,vaultSession});
+    }
     const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
     assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);
     const dataToken = crypto.randomBytes(32).toString('hex');

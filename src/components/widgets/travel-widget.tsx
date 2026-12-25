@@ -39,7 +39,9 @@ import {
   Mountain,
   type LucideIcon,
 } from "lucide-react";
-import { useQuery, useMutation, useAction } from "convex/react";
+import { useMutation, useAction } from "convex/react";
+import { useHubAction, useHubMutation, useHubQuery } from "@/lib/hub-react";
+import { HUB_SESSION_EVENT, HUB_SESSION_STORAGE_KEY } from "@/lib/hub-session-events";
 import { CalendarExportControl } from "@/components/travel/calendar-export-control";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -55,7 +57,6 @@ import { TripMap, type TripMarker } from "@/components/travel/trip-map";
 import {
   kindToMarker,
   type TripItem,
-  type TripDay,
 } from "@/components/travel/itinerary-timeline";
 import { InfoRail } from "@/components/travel/info-rail";
 import { FindMode } from "@/components/travel/find-mode";
@@ -85,6 +86,7 @@ const CATEGORY_ICONS: Record<CategoryIconName, LucideIcon> = {
 
 // ── trip type (mirror convex/schema trips) ─────────────────────────────────
 interface Trip {
+  metadataRevision?: number;
   _id: Id<"trips">;
   title: string;
   startDate?: string;
@@ -497,9 +499,11 @@ function DateRange({
 
 // ── Main widget ────────────────────────────────────────────────────────────
 export function TravelWidget() {
-  const trips = useQuery(api.trips.list) as Trip[] | undefined;
+  const { data: trips, error: tripsError } = useHubQuery(api.trips.list);
+  const [locked, setLocked] = useState(false);
+  const sessionGeneration = useRef(0);
 
-  const updateTrip = useMutation(api.trips.update);
+  const updateTrip = useHubMutation(api.trips.update);
   const setActive = useMutation(api.trips.setActive);
   const addItem = useMutation(api.trips.addItem);
   const removeItem = useMutation(api.trips.removeItem);
@@ -519,27 +523,24 @@ export function TravelWidget() {
     return (active ?? trips[0])._id;
   }, [trips, override]);
 
-  const full = useQuery(
-    api.trips.getFull,
-    selectedId ? { tripId: selectedId } : "skip",
-  ) as { trip: Trip; days: TripDay[]; items: TripItem[] } | null | undefined;
+  const { data: full, error: fullError } = useHubQuery(api.trips.getFull, selectedId ? { tripId: selectedId } : "skip");
 
   // Backfill real Google Places photos + links for items missing them, once per
   // trip per session (shared sessionStorage guard with the expanded view; the
   // action no-ops on already-enriched items). Media lands reactively.
-  const enrichPlaces = useAction(api.travelActions.enrichTripPlaces);
+  const enrichPlaces = useHubAction(api.travelActions.enrichTripPlaces);
   useEffect(() => {
-    if (!full || !selectedId) return;
+    if (locked || fullError || !full || !selectedId) return;
     const PLACE = new Set(["place", "food", "stay", "activity"]);
     const needs = full.items.some(
       (it) => PLACE.has(it.kind) && (!it.image || !it.link),
     );
     if (!needs || typeof window === "undefined") return;
     const key = `enrich-${selectedId}`;
-    if (window.sessionStorage.getItem(key)) return;
-    window.sessionStorage.setItem(key, "1");
+    try { if (window.sessionStorage.getItem(key)) return; window.sessionStorage.setItem(key, "1"); }
+    catch { return; }
     void enrichPlaces({ tripId: selectedId }).catch(() => {});
-  }, [full, selectedId, enrichPlaces]);
+  }, [full, selectedId, enrichPlaces, locked, fullError]);
 
   const onPlanned = async (tripId: Id<"trips">) => {
     setOverride(tripId);
@@ -557,23 +558,37 @@ export function TravelWidget() {
     [trips, selectedId],
   );
 
-  // ── Mode (Planner | Find | Trip) ─────────────────────────────────────────
-  // Initialized from the active trip's persisted mode; falls back to "planner".
-  // Local state mirrors the Convex value and re-syncs when the selection or its
-  // persisted mode changes (e.g. after another client writes it).
-  const [mode, setMode] = useState<TravelMode>(
-    (selectedTrip?.mode as TravelMode) ?? "trips",
-  );
+  // Keep the optimistic choice tied to the exact observed metadata revision.
+  const [modeChoice, setModeChoice] = useState<{ tripId: Id<"trips">; revision: number; mode: TravelMode; sequence: number } | null>(null);
+  const modeSequence = useRef(0);
   useEffect(() => {
-    const m = (selectedTrip?.mode as TravelMode) ?? "trips";
-    setMode(m);
-  }, [selectedId, selectedTrip?.mode]);
-
-  const changeMode = (m: TravelMode) => {
-    setMode(m); // optimistic
-    if (selectedId) {
-      void updateTrip({ tripId: selectedId, patch: { mode: m } });
-    }
+    const change = (authenticated: boolean | undefined) => {
+      if (authenticated === false) {
+        sessionGeneration.current++; modeSequence.current++; setLocked(true); setModeChoice(null);
+        setOverride(null); setExpandOpen(false); setSaveMsg(null);
+      } else if (authenticated === true) setLocked(false);
+    };
+    const local = (event: Event) => change((event as CustomEvent<{ authenticated?: boolean }>).detail?.authenticated);
+    const storage = (event: StorageEvent) => { if (event.key !== HUB_SESSION_STORAGE_KEY || !event.newValue) return; try { change(JSON.parse(event.newValue).authenticated); } catch { /* Ignore malformed notifications. */ } };
+    window.addEventListener(HUB_SESSION_EVENT, local); window.addEventListener("storage", storage);
+    return () => { window.removeEventListener(HUB_SESSION_EVENT, local); window.removeEventListener("storage", storage); };
+  }, []);
+  const mode = modeChoice && selectedTrip && modeChoice.tripId === selectedTrip._id && modeChoice.revision === (selectedTrip.metadataRevision ?? 0)
+    ? modeChoice.mode : (selectedTrip?.mode as TravelMode) ?? "trips";
+  const saveMetadata = (patch: Parameters<typeof updateTrip>[0]["patch"]) => {
+    if (!selectedId || !selectedTrip) return;
+    setSaveMsg(null);
+    const generation = sessionGeneration.current;
+    void updateTrip({ tripId: selectedId, patch, expectedMetadataRevision: selectedTrip.metadataRevision ?? 0 })
+      .catch(() => { if (generation === sessionGeneration.current) setSaveMsg("Trip changes could not be confirmed. Review the current trip."); });
+  };
+  const changeMode = (next: TravelMode) => {
+    if (!selectedId || !selectedTrip) return;
+    const sequence = ++modeSequence.current;
+    setModeChoice({ tripId: selectedId, revision: selectedTrip.metadataRevision ?? 0, mode: next, sequence });
+    setSaveMsg(null);
+    void updateTrip({ tripId: selectedId, patch: { mode: next }, expectedMetadataRevision: selectedTrip.metadataRevision ?? 0 })
+      .catch(() => { if (modeSequence.current !== sequence) return; setModeChoice(current => current?.sequence === sequence ? null : current); setSaveMsg("Trip mode could not be confirmed. Review the current trip."); });
   };
 
   // Enabled interest categories (persisted on the trip; [] = all).
@@ -592,7 +607,7 @@ export function TravelWidget() {
     } else {
       next = [...cur, slug];
     }
-    void updateTrip({ tripId: selectedId, patch: { categories: next } });
+    saveMetadata({ categories: next });
   };
 
   // Re-run the planner for the current trip with the active category set.
@@ -628,8 +643,16 @@ export function TravelWidget() {
 
   const setDateRange = (patch: { startDate?: string; endDate?: string }) => {
     if (!selectedId) return;
-    void updateTrip({ tripId: selectedId, patch });
+    saveMetadata(patch);
   };
+
+  // Never render protected selections or child controls while the stream is locked.
+  if (locked || tripsError || fullError) {
+    const signIn = locked || tripsError === "Vault sign-in required." || fullError === "Vault sign-in required.";
+    return <WidgetSlot size="full" label="Travel"><p role={signIn ? "status" : "alert"} className="p-4 text-[12px] text-paper-faint">{signIn ? "Vault sign-in required." : "Trips could not be loaded."}</p></WidgetSlot>;
+  }
+  if (selectedId && full === null) return <WidgetSlot size="full" label="Travel"><p role="status" className="p-4 text-[12px] text-paper-faint">Trip unavailable.</p></WidgetSlot>;
+  if (trips === undefined || (selectedId && full === undefined)) return <WidgetSlot size="full" label="Travel"><p role="status" className="p-4 text-[12px] text-paper-faint">Loading trips…</p></WidgetSlot>;
 
   // ── Empty state: just the prompt row + a hint ────────────────────────────
   if (trips && trips.length === 0) {
@@ -646,17 +669,6 @@ export function TravelWidget() {
     );
   }
 
-  // ── Loading (first query) ────────────────────────────────────────────────
-  if (trips === undefined) {
-    return (
-      <WidgetSlot size="full" label="Travel">
-        <div className="p-4 flex items-center gap-2 text-paper-faint">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span className="text-[12px]">Loading trips…</span>
-        </div>
-      </WidgetSlot>
-    );
-  }
 
   const trip = full?.trip;
   const days = full?.days ?? [];

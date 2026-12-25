@@ -82,7 +82,7 @@ describe("private travel data authorization", () => {
       await expect(c.query(api.trips.list, { vaultToken })).rejects.toThrow();
     }
     await expect(c.query(api.trips.list, { vaultToken: writer, vaultSession })).rejects.toThrow("exactly one");
-    await c.mutation(api.trips.update, { tripId, patch: { title: "Updated" }, vaultToken: writer });
+    await c.mutation(api.trips.update, { tripId, patch: { title: "Updated" }, expectedMetadataRevision: 0, vaultToken: writer });
     expect((await c.query(api.trips.getFull, { tripId, vaultSession }))?.trip.title).toBe("Updated");
   });
 });

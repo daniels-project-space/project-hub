@@ -218,7 +218,7 @@ describe("place enrichment concurrency", () => {
         vi.stubGlobal("fetch", vi.fn(async () => {
           if (edit === "link") await c.mutation(api.trips.updateItem, { itemId, patch: { link: "https://owner.example/place" }, vaultSession });
           else if (edit === "title") await c.mutation(api.trips.updateItem, { itemId, patch: { title: "Updated place" }, vaultSession });
-          else if (edit === "destination") await c.mutation(api.trips.update, { tripId, patch: { destCity: "Updated city" }, vaultSession });
+          else if (edit === "destination") await c.mutation(api.trips.update, { tripId, patch: { destCity: "Updated city" }, expectedMetadataRevision: 0, vaultSession });
           else if (edit === "address") await c.mutation(api.trips.updateItem, { itemId, patch: { address: "Updated address" }, vaultSession });
           else if (edit === "kind") await c.mutation(api.trips.updateItem, { itemId, patch: { kind: "transport" }, vaultSession });
           else await c.mutation(api.trips.removeItem, { itemId, vaultSession });
