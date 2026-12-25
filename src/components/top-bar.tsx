@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useQuery } from "convex/react";
 import { useHubQuery } from "@/lib/hub-react";
 import { LayoutGrid, Settings, Bell, Search, KeyRound } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -163,13 +162,15 @@ function SiteSearch() {
   const [active, setActive] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  // Convex lists (fetched here; cheap, cached by Convex client).
-  const projects = useQuery(api.projects.list);
-  const { data: notes } = useHubQuery(api.notes.list);
-  const { todos } = useTodos();
-  const { data: events } = useHubQuery(api.events.list);
-  const hunts = useQuery(api.hunts.list);
-  const alerts = useQuery(api.alerts.list);
+  const { data: projects, error: projectsError } = useHubQuery(api.projects.list);
+  const { data: notes, error: notesError } = useHubQuery(api.notes.list);
+  const { todos, access: todosAccess } = useTodos();
+  const { data: events, error: eventsError } = useHubQuery(api.events.list);
+  const { data: hunts, error: huntsError } = useHubQuery(api.hunts.list);
+  const { data: alerts, error: alertsError } = useHubQuery(api.alerts.list);
+  const privateError = projectsError || notesError || eventsError || huntsError || alertsError ||
+    (todosAccess === "unauthorized" ? "Vault sign-in required." : todosAccess === "error" ? "Some Hub data could not be loaded." : undefined);
+  const privateLoading = !privateError && (projects === undefined || notes === undefined || events === undefined || hunts === undefined || alerts === undefined || todosAccess === "loading");
 
   // Debounce input ~120ms.
   useEffect(() => {
@@ -180,14 +181,14 @@ function SiteSearch() {
   const index = useMemo(
     () =>
       buildSearchIndex({
-        projects: projects as never,
-        notes: notes as never,
-        todos: todos as never,
-        events: events as never,
-        hunts: hunts as never,
-        alerts: alerts as never,
+        projects: privateError ? undefined : projects as never,
+        notes: privateError ? undefined : notes as never,
+        todos: privateError || privateLoading || todosAccess !== "ready" ? undefined : todos as never,
+        events: privateError ? undefined : events as never,
+        hunts: privateError ? undefined : hunts as never,
+        alerts: privateError ? undefined : alerts as never,
       }),
-    [projects, notes, todos, events, hunts, alerts],
+    [projects, notes, todos, events, hunts, alerts, privateError, privateLoading, todosAccess],
   );
 
   const results = useMemo(
@@ -263,9 +264,11 @@ function SiteSearch() {
 
       {showDropdown && (
         <div className="absolute left-0 top-[calc(100%+6px)] w-[340px] max-h-[60vh] overflow-y-auto no-scrollbar rounded-md border border-rule-soft/70 bg-ink-2/95 backdrop-blur-xl shadow-2xl z-50">
+          {privateError && <p role="alert" className="px-3 py-2 text-xs text-paper-faint">{privateError} <a className="underline" href="/vault">Open vault</a></p>}
+          {privateLoading && <p className="px-3 py-2 text-xs text-paper-faint">Loading private search data…</p>}
           {results.length === 0 ? (
             <div className="px-3 py-4 font-mono text-[11px] text-paper-faint text-center">
-              No results
+              {privateError || privateLoading ? "No available results" : "No results"}
             </div>
           ) : (
             grouped.map(([kind, rs]) => (

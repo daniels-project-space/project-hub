@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useQuery } from "convex/react";
 import { useHubQuery } from "@/lib/hub-react";
 import { api } from "../../convex/_generated/api";
 import {
@@ -109,12 +108,14 @@ function StatCell({
   sub,
   tone = "default",
   loading = false,
+  unavailable = false,
 }: {
   label: string;
   value: string;
   sub?: string;
   tone?: "default" | "emerald" | "rose" | "brass";
   loading?: boolean;
+  unavailable?: boolean;
 }) {
   const toneClass =
     tone === "emerald"
@@ -135,8 +136,8 @@ function StatCell({
         <p
           className={`font-display text-[18px] leading-none tabular-nums ${toneClass}`}
         >
-          {value}
-          {sub && (
+          {unavailable ? "—" : value}
+          {!unavailable && sub && (
             <span className="font-mono text-[9px] text-paper-faint/60 ml-1 tracking-normal">
               {sub}
             </span>
@@ -150,11 +151,14 @@ function StatCell({
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function CommandCenter() {
-  const wealthData = useQuery(api.wealth.getWealth);
-  const { data: events } = useHubQuery(api.events.list);
-  const { todos } = useTodos();
-  const hunts = useQuery(api.hunts.list);
-  const alerts = useQuery(api.alerts.list);
+  const { data: wealthData, error: wealthError } = useHubQuery(api.wealth.getWealth);
+  const { data: events, error: eventsError } = useHubQuery(api.events.list);
+  const { todos, access: todosAccess } = useTodos();
+  const { data: hunts, error: huntsError } = useHubQuery(api.hunts.list);
+  const { data: alerts, error: alertsError } = useHubQuery(api.alerts.list);
+  const privateError = wealthError || eventsError || huntsError || alertsError ||
+    (todosAccess === "unauthorized" ? "Vault sign-in required." : todosAccess === "error" ? "Some Hub data could not be loaded." : undefined);
+  const privateLoading = !privateError && (wealthData === undefined || events === undefined || hunts === undefined || alerts === undefined || todosAccess === "loading");
 
   const { get } = useSettings();
   const nwCurrency = get("nwCurrency", "GBP") as "GBP" | "USD";
@@ -199,7 +203,7 @@ export function CommandCenter() {
     (moveValue > 0 ? "+" : "") + formatMoney(moveValue, nwCurrency, usdPerGbp);
 
   // Todos: open + overdue (dueDate in the past, still open).
-  const openTodos = todos?.filter((t) => !t.done) ?? [];
+  const openTodos = !privateError && !privateLoading && todosAccess === "ready" ? todos?.filter((t) => !t.done) ?? [] : [];
   const overdueTodos = openTodos.filter(
     (t) => typeof t.dueDate === "number" && t.dueDate < now,
   );
@@ -232,6 +236,7 @@ export function CommandCenter() {
       </div>
 
       <div className="px-5 py-5">
+        {privateError && <p role="alert" className="mb-3 text-sm text-paper-faint">{privateError} <a className="underline" href="/vault">Open vault</a></p>}
         {/* Greeting row — date on the left, geolocated weather chip on the right */}
         <div className="flex flex-col items-start gap-4 mb-5 sm:flex-row sm:justify-between">
           <div className="min-w-0">
@@ -254,13 +259,15 @@ export function CommandCenter() {
               wealthData ? `${wealthData.assetCount} assets` : undefined
             }
             tone="emerald"
-            loading={wealthData === undefined}
+            loading={!privateError && wealthData === undefined}
+            unavailable={!!privateError}
           />
           <StatCell
             label={moveLabel}
             value={moveStr}
             tone={moveTone}
-            loading={wealthData === undefined}
+            loading={!privateError && wealthData === undefined}
+            unavailable={!!privateError}
           />
           <StatCell
             label={monthLabel ? `Rental · ${monthLabel}` : "Rental"}
@@ -271,7 +278,8 @@ export function CommandCenter() {
             )}
             sub="confirmed"
             tone="brass"
-            loading={wealthData === undefined}
+            loading={!privateError && wealthData === undefined}
+            unavailable={!!privateError}
           />
           <StatCell
             label="Expenses · mo"
@@ -281,7 +289,8 @@ export function CommandCenter() {
               usdPerGbp,
             )}
             tone="rose"
-            loading={wealthData === undefined}
+            loading={!privateError && wealthData === undefined}
+            unavailable={!!privateError}
           />
           <StatCell
             label="Open Todos"
@@ -292,7 +301,8 @@ export function CommandCenter() {
                 : undefined
             }
             tone={overdueTodos.length > 0 ? "rose" : "default"}
-            loading={todos === undefined}
+            loading={privateLoading}
+            unavailable={!!privateError || todosAccess !== "ready"}
           />
           <StatCell
             label="Live Apps"
@@ -302,7 +312,7 @@ export function CommandCenter() {
         </div>
 
         {/* Optional: active hunts + alerts (only when there are any) */}
-        {(activeHunts > 0 || activeAlerts > 0) && (
+        {!privateError && (activeHunts > 0 || activeAlerts > 0) && (
           <div className="flex items-center gap-4 mt-3 font-mono text-[9px] uppercase tracking-[0.18em] text-paper-faint/70">
             {activeHunts > 0 && <span>{activeHunts} active hunts</span>}
             {activeHunts > 0 && activeAlerts > 0 && (
@@ -317,7 +327,9 @@ export function CommandCenter() {
           <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-paper-faint mb-2.5">
             Upcoming
           </p>
-          {events === undefined ? (
+          {privateError ? (
+            <p className="font-mono text-[10px] text-paper-faint/50">Upcoming events unavailable</p>
+          ) : events === undefined ? (
             /* Loading skeleton */
             <div className="flex gap-2">
               {[1, 2, 3].map((i) => (

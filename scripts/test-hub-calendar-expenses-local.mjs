@@ -48,8 +48,14 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     }
     fs.rmSync(path.join(app,'convex/crons.ts'),{force:true});
     fs.symlinkSync(path.join(root,'node_modules'),path.join(app,'node_modules'));
+    // Keep a deliberately retained synthetic todo after logout to exercise the
+    // search/command lock guard independently of the separate todo provider.
+    fs.writeFileSync(path.join(app,'src/lib/todos-client.ts'),`"use client"; export function useTodos(){return {todos:[{_id:'fixture-todo',text:'Synthetic protected todo',done:false}],access:'ready'}}`);
+    fs.writeFileSync(path.join(app,'src/components/settings-panel.tsx'),`"use client"; export function SettingsPanel(){return null}`);
+    fs.writeFileSync(path.join(app,'src/components/settings-provider.tsx'),`"use client"; export function useSettings(){return {get:(_key:string,fallback:unknown)=>fallback}}`);
+    fs.writeFileSync(path.join(app,'src/components/weather-chip.tsx'),`"use client"; export function WeatherChip(){return null}`);
     fs.writeFileSync(path.join(app,'src/app/providers.tsx'),`"use client"; import {HubTransportProvider} from "@/lib/hub-react"; export function Providers({children}:{children:React.ReactNode}){return <HubTransportProvider>{children}</HubTransportProvider>}`);
-    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; export default function Page(){return <main><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/></main>}`);
+    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/></main>}`);
     const p=await port(),site=await port(),web=await port(),debug=await port(),url=`http://127.0.0.1:${p}`,origin=`http://127.0.0.1:${web}`;
     server=spawn(backend,['--interface','127.0.0.1','--port',String(p),'--site-proxy-port',String(site),'--instance-name',instance,'--instance-secret',backendSecret,'--disable-beacon',path.join(tmp,'db.sqlite')],{cwd:app,stdio:'ignore'});
     await until(async()=>{try{return(await fetch(url+'/version')).ok}catch{return false}},'local backend');
@@ -61,6 +67,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     run(convex,['run','ideas:_save',JSON.stringify({day:'2030-01-01',ideaText:'Synthetic product idea',channelLogline:'Synthetic channel idea'})],env);
     run(convex,['run','wealth:_setAiIncome',JSON.stringify({source:'music-house',streamsTotal:12345,balanceUsd:4.5,balanceGbp:3.5,estUsd:43.2,historyJson:'[]'})],env);
     const client=new ConvexHttpClient(url);
+    await client.mutation(anyApi.projects.upsert,{slug:'fixture-private',name:'Synthetic protected project',status:'active',vaultSession:session});
     const rival=new ConvexHttpClient(url);
     for (const kind of ['events','expenses']) {
       for (let i=0;i<10;i++) {
@@ -124,6 +131,9 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     const endIntercept=async label=>{await until(()=>intercepted,label);await first.send('Fetch.disable');};
     const setInput=async(selector,value)=>first.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     const typeActive=async value=>{await first.send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});await first.send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});await first.send('Input.insertText',{text:value});};
+    await setInput('input[placeholder="Search..."]','Synthetic protected');
+    await until(()=>first.eval(`document.body.innerText.includes('Synthetic protected project')&&document.body.innerText.includes('Synthetic protected todo')`),'private search results',300);
+    await first.eval(`document.querySelector('input[placeholder="Search..."]').blur()`);
     const conflictId=await client.mutation(anyApi.expenses.add,{name:'Conflict fixture',amountGBP:5,vaultSession:session});
     await until(async()=>await first.eval(`document.body.innerText.includes('Conflict fixture')`)&&await second.eval(`document.body.innerText.includes('Conflict fixture')`),'conflict fixture in both tabs',300);
     await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Conflict fixture').click()`);
@@ -244,6 +254,8 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await until(()=>second.eval(`!document.body.innerText.includes('Updated meeting')`),'event delete reaches second tab',300);
     await first.eval(`document.getElementById('fixture-logout').click()`);
     await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')`),'both tabs lock');
+    await first.eval(`document.querySelector('input[placeholder="Search..."]').focus()`);
+    await until(()=>first.eval(`!document.body.innerText.includes('Synthetic protected project')&&!document.body.innerText.includes('Synthetic protected todo')&&document.body.innerText.includes('Upcoming events unavailable')`),'search and command clear on logout',300);
     console.log('PASS isolated Chrome + actual calendar and expenses widgets, Next routes and disposable Convex: locked state, create/edit/delete, uncertain drafts and committed-response-loss behavior, two-tab updates and sign-out. Synthetic records only.');
   }finally{
     first?.close();second?.close();

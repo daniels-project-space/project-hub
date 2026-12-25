@@ -15,3 +15,5 @@ Run the same way with `npm run test:hub-calendar-expenses-local` to exercise the
 The same fixture seeds a synthetic daily-idea record directly into the disposable backend, then checks both idea widgets are locked when anonymous, display the record in two signed-in tabs, and clear it on sign-out. It does not invoke the daily generator or any external provider.
 
 It also seeds fictional music-income figures into that backend and checks anonymous denial, display in both authenticated tabs, and removal on sign-out. It does not poll music-house or any external provider.
+
+For search and the command center, the fixture uses actual components and protected query routes, plus a deliberately retained synthetic to-do to check that the surfaces hide it after logout. Settings, weather, the settings panel and the to-do provider are replaced with fixtures; this does not verify the real to-do provider's logout behavior.
