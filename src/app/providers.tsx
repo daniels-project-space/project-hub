@@ -3,6 +3,7 @@ import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { ReactNode, useState } from "react";
 import { SettingsProvider } from "@/components/settings-provider";
 import { TodosProvider } from "@/lib/todos-client";
+import { HubTransportProvider } from "@/lib/hub-react";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(
@@ -11,7 +12,7 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <ConvexProvider client={client}>
       <TodosProvider>
-        <SettingsProvider>{children}</SettingsProvider>
+        <HubTransportProvider><SettingsProvider>{children}</SettingsProvider></HubTransportProvider>
       </TodosProvider>
     </ConvexProvider>
   );

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { KeyRound, LockKeyhole, LogOut, Plus, RotateCw, Search, ShieldCheck } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
+import { notifyHubSessionChange } from "@/lib/hub-session-events";
 
 type VaultEntry = {
   service: string;
@@ -107,6 +108,7 @@ export default function VaultPage() {
       }
       setPassword("");
       setMessage(null);
+      notifyHubSessionChange(true);
       await loadEntries();
     } catch {
       setMessage("Could not unlock the vault right now.");
@@ -173,6 +175,7 @@ export default function VaultPage() {
 
   async function signOut() {
     await fetch("/api/vault/session", { method: "DELETE" });
+    notifyHubSessionChange(false);
     setAuthenticated(false);
     setEntries([]);
     setForm(emptyForm);

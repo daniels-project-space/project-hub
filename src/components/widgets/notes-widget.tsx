@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { useQuery, useMutation } from "convex/react";
+import { useState, useCallback, useRef } from "react";
+import { useHubQuery, useHubMutation } from "@/lib/hub-react";
 import {
   DndContext,
   closestCenter,
@@ -83,13 +83,16 @@ function NoteCard({
   onColorChange,
 }: {
   note: NoteDoc;
-  onUpdate: (id: Id<"notes">, text: string) => void;
+  onUpdate: (id: Id<"notes">, text: string) => Promise<boolean>;
   onDelete: (id: Id<"notes">) => void;
   onTogglePin: (id: Id<"notes">, pinned: boolean) => void;
   onColorChange: (id: Id<"notes">, color: string) => void;
 }) {
   const [showPalette, setShowPalette] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [pendingText, setPendingText] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const c = colorFor(note.color);
 
   const {
@@ -193,12 +196,19 @@ function NoteCard({
       {/* Body: clamped text by default; click to expand into the editor.
           Full text is always available via the title tooltip. */}
       <div className="flex-1 min-h-0 overflow-hidden">
-        {editing ? (
+        {editing && saving ? (
+          <p aria-busy="true" className="text-[12px] leading-snug whitespace-pre-wrap break-words">{pendingText}</p>
+        ) : editing ? (
           <EditableValue
-            value={note.text}
+            value={pendingText ?? note.text}
             onCommit={(t) => {
-              onUpdate(note._id, t);
-              setEditing(false);
+              if (savingRef.current) return;
+              savingRef.current = true;
+              setPendingText(t);
+              setSaving(true);
+              void onUpdate(note._id, t).then(saved => {
+                if (saved) { setPendingText(undefined); setEditing(false); }
+              }).finally(() => { savingRef.current = false; setSaving(false); });
             }}
             placeholder="Empty note…"
             multiline
@@ -236,17 +246,20 @@ function AddCube({
 }: {
   color: NoteColor;
   onColorChange: (c: NoteColor) => void;
-  onAdd: (text: string) => void;
+  onAdd: (text: string) => Promise<boolean>;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
-  const submit = () => {
+  const submit = async () => {
     const t = text.trim();
-    if (!t) return;
-    onAdd(t);
-    setText("");
-    setOpen(false);
+    if (!t || inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    try { if (await onAdd(t)) { setText(""); setOpen(false); } }
+    finally { inFlight.current = false; setPending(false); }
   };
 
   if (!open) {
@@ -298,6 +311,7 @@ function AddCube({
         <button
           type="button"
           title="Cancel"
+          disabled={pending}
           onClick={() => {
             setOpen(false);
             setText("");
@@ -310,11 +324,12 @@ function AddCube({
 
       <textarea
         autoFocus
+        disabled={pending}
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="New note…"
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
           if (e.key === "Escape") {
             setOpen(false);
             setText("");
@@ -325,8 +340,8 @@ function AddCube({
 
       <button
         type="button"
-        onClick={submit}
-        disabled={!text.trim()}
+        onClick={() => void submit()}
+        disabled={!text.trim() || pending}
         title="Add note (⌘↵)"
         className="self-end p-1 rounded-md bg-brass/10 border border-brass/30 text-brass hover:bg-brass/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
       >
@@ -338,15 +353,21 @@ function AddCube({
 
 // ── Main widget ────────────────────────────────────────────────────────────
 export function NotesWidget() {
-  const notes = useQuery(api.notes.list);
-  const addNote   = useMutation(api.notes.add);
-  const updateNote = useMutation(api.notes.update);
-  const removeNote = useMutation(api.notes.remove);
-  const reorderNotes = useMutation(api.notes.reorder);
+  const { data: notes, error: notesError } = useHubQuery(api.notes.list);
+  const addNote   = useHubMutation(api.notes.add);
+  const updateNote = useHubMutation(api.notes.update);
+  const removeNote = useHubMutation(api.notes.remove);
+  const reorderNotes = useHubMutation(api.notes.reorder);
 
   const [search, setSearch] = useState("");
   const [addColor, setAddColor] = useState<NoteColor>("amber");
   const [expandOpen, setExpandOpen] = useState(false);
+  const [operationError, setOperationError] = useState<string>();
+  const perform = useCallback(async (operation: () => Promise<unknown>): Promise<boolean> => {
+    setOperationError(undefined);
+    try { await operation(); return true; }
+    catch { setOperationError("The operation could not be confirmed. Check your notes before trying again."); return false; }
+  }, []);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -382,47 +403,51 @@ export function NotesWidget() {
       reordered.splice(oldIdx, 1);
       reordered.splice(newIdx, 0, active.id as Id<"notes">);
 
-      reorderNotes({ ids: reordered });
+      void perform(() => reorderNotes({ ids: reordered }));
     },
-    [notes, sorted, reorderNotes],
+    [notes, sorted, reorderNotes, perform],
   );
 
   const handleAdd = useCallback(
     async (text: string) => {
       const t = text.trim();
-      if (!t) return;
-      await addNote({ text: t, color: addColor, pinned: false });
+      if (!t) return false;
+      return await perform(() => addNote({ text: t, color: addColor, pinned: false }));
     },
-    [addColor, addNote],
+    [addColor, addNote, perform],
   );
 
   const handleUpdate = useCallback(
     (id: Id<"notes">, text: string) => {
-      updateNote({ id, text });
+      return perform(() => updateNote({ id, text }));
     },
-    [updateNote],
+    [updateNote, perform],
   );
 
   const handleDelete = useCallback(
     (id: Id<"notes">) => {
-      removeNote({ id });
+      void perform(() => removeNote({ id }));
     },
-    [removeNote],
+    [removeNote, perform],
   );
 
   const handleTogglePin = useCallback(
     (id: Id<"notes">, pinned: boolean) => {
-      updateNote({ id, pinned });
+      void perform(() => updateNote({ id, pinned }));
     },
-    [updateNote],
+    [updateNote, perform],
   );
 
   const handleColorChange = useCallback(
     (id: Id<"notes">, color: string) => {
-      updateNote({ id, color });
+      void perform(() => updateNote({ id, color }));
     },
-    [updateNote],
+    [updateNote, perform],
   );
+
+  if (notesError) {
+    return <WidgetSlot size="medium" label="Notes"><div className="p-4 text-sm text-paper-faint">{notesError} <a className="underline" href="/vault">Open vault</a></div></WidgetSlot>;
+  }
 
   // Loading skeleton — cube placeholders
   if (notes === undefined) {
@@ -461,6 +486,7 @@ export function NotesWidget() {
       }
     >
       <div className="flex flex-col gap-3 p-3 h-full">
+        {operationError && <p role="alert" className="text-sm text-rose-soft">{operationError}</p>}
         {/* Search bar — only show when there are enough notes to warrant it */}
         {sorted.length > 3 && (
           <div className="relative">
@@ -551,6 +577,7 @@ export function NotesWidget() {
         onTogglePin={handleTogglePin}
         onColorChange={handleColorChange}
         onAdd={handleAdd}
+        operationError={operationError}
       />
     </WidgetSlot>
   );
@@ -572,23 +599,29 @@ function ExpandedNotesSheet({
   onTogglePin,
   onColorChange,
   onAdd,
+  operationError,
 }: {
   open: boolean;
   onClose: () => void;
   notes: NoteDoc[];
-  onUpdate: (id: Id<"notes">, text: string) => void;
+  onUpdate: (id: Id<"notes">, text: string) => Promise<boolean>;
   onDelete: (id: Id<"notes">) => void;
   onTogglePin: (id: Id<"notes">, pinned: boolean) => void;
   onColorChange: (id: Id<"notes">, color: string) => void;
-  onAdd: (text: string) => void;
+  onAdd: (text: string) => Promise<boolean>;
+  operationError?: string;
 }) {
   const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
-  const submit = () => {
+  const submit = async () => {
     const t = draft.trim();
-    if (!t) return;
-    onAdd(t);
-    setDraft("");
+    if (!t || inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    try { if (await onAdd(t)) setDraft(""); }
+    finally { inFlight.current = false; setPending(false); }
   };
 
   return (
@@ -600,16 +633,18 @@ function ExpandedNotesSheet({
       className="max-w-3xl w-[min(94vw,860px)]"
     >
       <div className="space-y-4">
+        {operationError && <p role="alert" className="text-sm text-rose-soft">{operationError}</p>}
         {/* Quick-add — same affordance as the compact card's dashed cube */}
         <div className="flex items-center gap-2 rounded-lg border border-rule-soft/40 bg-ink-2/40 px-2.5 py-1.5">
           <Plus className="w-3.5 h-3.5 text-paper-faint shrink-0" />
           <input
             value={draft}
+            disabled={pending}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
                 e.preventDefault();
-                submit();
+                void submit();
               }
             }}
             placeholder="New note… (Enter to add)"
@@ -618,7 +653,8 @@ function ExpandedNotesSheet({
           {draft && (
             <button
               type="button"
-              onClick={submit}
+              onClick={() => void submit()}
+              disabled={pending}
               className="shrink-0 rounded bg-brass/20 border border-brass/30 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wide text-brass hover:bg-brass/30 transition-colors"
             >
               Add
@@ -662,12 +698,15 @@ function ExpandedNoteCard({
   onColorChange,
 }: {
   note: NoteDoc;
-  onUpdate: (id: Id<"notes">, text: string) => void;
+  onUpdate: (id: Id<"notes">, text: string) => Promise<boolean>;
   onDelete: (id: Id<"notes">) => void;
   onTogglePin: (id: Id<"notes">, pinned: boolean) => void;
   onColorChange: (id: Id<"notes">, color: string) => void;
 }) {
   const [showPalette, setShowPalette] = useState(false);
+  const [pendingText, setPendingText] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const c = colorFor(note.color);
 
   return (
@@ -733,14 +772,21 @@ function ExpandedNoteCard({
         </div>
       )}
 
-      <EditableValue
-        value={note.text}
-        onCommit={(t) => onUpdate(note._id, t)}
+      {saving ? <p aria-busy="true" className="flex-1 text-[12px] whitespace-pre-wrap">{pendingText}</p> : <EditableValue
+        value={pendingText ?? note.text}
+        onCommit={(t) => {
+          if (savingRef.current) return;
+          savingRef.current = true;
+          setPendingText(t);
+          setSaving(true);
+          void onUpdate(note._id, t).then(saved => { if (saved) setPendingText(undefined); })
+            .finally(() => { savingRef.current = false; setSaving(false); });
+        }}
         placeholder="Empty note…"
         multiline
         className="flex-1 text-[12px] leading-snug text-paper/90 w-full"
         inputClassName="text-[12px] leading-snug min-h-[88px]"
-      />
+      />}
     </div>
   );
 }

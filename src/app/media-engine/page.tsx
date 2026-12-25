@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { notifyHubSessionChange } from "@/lib/hub-session-events";
 
 export default function MediaEngineLaunch() {
   const [needsLogin, setNeedsLogin] = useState(false),
@@ -58,6 +59,7 @@ export default function MediaEngineLaunch() {
         const body = await response.json();
         throw new Error(body.error || "Owner login failed");
       }
+      notifyHubSessionChange(true);
       await launch();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not connect");

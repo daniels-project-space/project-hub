@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useQuery } from "convex/react";
+import { useHubQuery } from "@/lib/hub-react";
 import { LayoutGrid, Settings, Bell, Search, KeyRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "../../convex/_generated/api";
@@ -164,7 +165,7 @@ function SiteSearch() {
 
   // Convex lists (fetched here; cheap, cached by Convex client).
   const projects = useQuery(api.projects.list);
-  const notes = useQuery(api.notes.list);
+  const { data: notes } = useHubQuery(api.notes.list);
   const { todos } = useTodos();
   const events = useQuery(api.events.list);
   const hunts = useQuery(api.hunts.list);
