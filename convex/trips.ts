@@ -1,5 +1,5 @@
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { ConvexError, v, type Infer } from "convex/values";
+import { convexToJson, jsonToConvex, ConvexError, v, type Infer, type Value } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
 import { requireHubTravelAction } from "./vaultAuth";
@@ -623,13 +623,22 @@ export const saveToCalendar = mutation({
       .query("tripItems")
       .withIndex("by_trip", (q) => q.eq("tripId", tripId))
       .collect();
+    const calendarIdentities = new Set<string>();
+    for (const item of items) {
+      const identity = item.calendarItemId ?? item._id;
+      if (calendarIdentities.has(identity)) throw new Error("Trip export identities need review.");
+      calendarIdentities.add(identity);
+    }
 
     let inserted = 0, alreadyExported = 0, removed = 0, needsReview = 0, undated = 0;
     for (const it of items) {
       const date = dateByDay.get(it.dayId);
       const start = toEpochMs(date, it.startTime);
       const end = toEpochMs(date, it.endTime);
-      const receipt = await ctx.db.query("tripCalendarExports").withIndex("by_item", q => q.eq("itemId", it._id)).unique();
+      const calendarItemId = it.calendarItemId ?? it._id;
+      const originalItem = it.calendarItemId ? await ctx.db.get(it.calendarItemId) : null;
+      if (originalItem && originalItem.tripId !== tripId) throw new Error("Trip export identity does not match.");
+      const receipt = await ctx.db.query("tripCalendarExports").withIndex("by_item", q => q.eq("itemId", calendarItemId)).unique();
       if (receipt) {
         if (receipt.tripId !== tripId) throw new Error("Trip export identity does not match.");
         const event = await ctx.db.get(receipt.eventId);
@@ -659,7 +668,7 @@ export const saveToCalendar = mutation({
         notes: it.description,
         source: "trip",
       });
-      await ctx.db.insert("tripCalendarExports", { tripId, itemId: it._id, eventId, createdAt: Date.now() });
+      await ctx.db.insert("tripCalendarExports", { tripId, itemId: calendarItemId, eventId, createdAt: Date.now() });
       inserted += 1;
     }
     return { inserted, alreadyExported, removed, needsReview, undated };
@@ -736,7 +745,11 @@ export const replaceItinerary = mutation({
   args: { ...hubCredentials, tripId: v.id("trips"), days: plannedDaysValidator, expectedItineraryVersion: v.optional(v.string()) },
   handler: async (ctx, { tripId, days, expectedItineraryVersion, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    if (!expectedItineraryVersion || !/^[a-f0-9]{64}$/.test(expectedItineraryVersion) || await itineraryVersion(ctx, tripId) !== expectedItineraryVersion) {
+    if (!expectedItineraryVersion || !/^[a-f0-9]{64}$/.test(expectedItineraryVersion)) {
+      throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    }
+    const versions = await itineraryVersion(ctx, tripId);
+    if (!versions || (versions.versioned !== expectedItineraryVersion && versions.legacy !== expectedItineraryVersion)) {
       throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
     }
     return await writeItinerary(ctx, tripId, days);
@@ -745,21 +758,42 @@ export const replaceItinerary = mutation({
 
 // Read the parent and children inside the committing transaction so concurrent
 // changes cause Convex to retry the comparison before any replacement.
-async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<string | null> {
+async function plannerSnapshotValue(ctx: QueryCtx, tripId: Id<"trips">) {
   const trip = await ctx.db.get(tripId);
   if (!trip) return null;
   const days = await ctx.db.query("tripDays").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
   const items = await ctx.db.query("tripItems").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
   days.sort((a, b) => a._id.localeCompare(b._id));
   items.sort((a, b) => a._id.localeCompare(b._id));
-  return JSON.stringify({ trip, days, items });
+  return { trip, days, items };
 }
 
-async function itineraryVersion(ctx: QueryCtx, tripId: Id<"trips">): Promise<string | null> {
+function isLegacySnapshot(snapshot: string): boolean {
+  let envelope: { version?: unknown; data?: unknown };
+  try { envelope = JSON.parse(snapshot); } catch { return false; }
+  return !envelope || envelope.version !== 1;
+}
+
+function legacyPlannerSnapshotValue(snapshot: { trip: Doc<"trips">; days: Doc<"tripDays">[]; items: Doc<"tripItems">[] }): string {
+  return JSON.stringify({ trip: snapshot.trip, days: snapshot.days, items: snapshot.items });
+}
+
+async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<{ versioned: string; legacy: string } | null> {
+  const snapshot = await plannerSnapshotValue(ctx, tripId);
+  if (snapshot === null) return null;
+  const versioned = JSON.stringify({ version: 1, data: convexToJson(snapshot as unknown as Value) });
+  const legacy = legacyPlannerSnapshotValue(snapshot);
+  return { versioned, legacy };
+}
+
+async function itineraryVersion(ctx: QueryCtx, tripId: Id<"trips">): Promise<{ versioned: string; legacy: string } | null> {
   const snapshot = await plannerSnapshot(ctx, tripId);
   if (snapshot === null) return null;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot));
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  const versionedDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot.versioned));
+  const versionedHash = Array.from(new Uint8Array(versionedDigest), byte => byte.toString(16).padStart(2, "0")).join("");
+  const legacyDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot.legacy));
+  const legacyHash = Array.from(new Uint8Array(legacyDigest), byte => byte.toString(16).padStart(2, "0")).join("");
+  return { versioned: versionedHash, legacy: legacyHash };
 }
 
 /** An opaque version of the trip and its itinerary for safe whole-plan replacement. */
@@ -767,7 +801,8 @@ export const getItineraryVersion = query({
   args: { ...hubCredentials, tripId: v.id("trips") },
   handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
-    return await itineraryVersion(ctx, tripId);
+    const versions = await itineraryVersion(ctx, tripId);
+    return versions ? versions.versioned : null;
   },
 });
 
@@ -794,8 +829,9 @@ export const beginPlannerDraft = internalMutation({
     const previous = await findPlannerOperation(ctx, identity);
     if (previous) return previous;
     const { operationId, requestFingerprint, tripId } = identity;
-    const baseSnapshot = tripId ? await plannerSnapshot(ctx, tripId) : undefined;
-    if (baseSnapshot === null) throw new Error("Trip not found");
+    const snapshot = tripId ? await plannerSnapshot(ctx, tripId) : undefined;
+    if (snapshot === null) throw new Error("Trip not found");
+    const baseSnapshot = snapshot?.versioned;
     const baseSelectionRevision = tripId ? undefined : (await selectionState(ctx)).revision;
     const draftId = await ctx.db.insert("plannerDrafts", { operationId, requestFingerprint, kind: tripId ? "existing" : "new", tripId, baseSnapshot, baseSelectionRevision, state: "pending", createdAt: Date.now() });
     return { draftId, state: "pending" as const, tripId, claimed: true };
@@ -849,7 +885,16 @@ export const applyPlannerDraft = mutation({
       return { applied: true, tripId };
     }
     if (!draft.tripId || !draft.baseSnapshot) throw new Error("Invalid existing-trip planner draft");
-    if (await plannerSnapshot(ctx, draft.tripId) !== draft.baseSnapshot) {
+    const versions = await plannerSnapshot(ctx, draft.tripId);
+    let matches = false;
+    if (versions) {
+      if (draft.baseSnapshot === versions.versioned) {
+        matches = true;
+      } else if (isLegacySnapshot(draft.baseSnapshot)) {
+        matches = draft.baseSnapshot === versions.legacy;
+      }
+    }
+    if (!matches) {
       await ctx.db.patch(draftId, { state: "conflict" });
       return { applied: false, tripId: draft.tripId };
     }
@@ -892,7 +937,7 @@ export const getPlannerReview = query({
     const current = await readTripFull(ctx, draft.tripId);
     const version = await itineraryVersion(ctx, draft.tripId);
     if (!current || !version) return null;
-    return { draftId, tripId: draft.tripId, operationId: draft.operationId, state: draft.state, proposedDays: draft.days, current, itineraryVersion: version };
+    return { draftId, tripId: draft.tripId, operationId: draft.operationId, state: draft.state, proposedDays: draft.days, current, itineraryVersion: version.versioned };
   },
 });
 
@@ -909,14 +954,103 @@ export const applyReviewedPlannerDraft = mutation({
       return { tripId: draft.tripId };
     }
     if ((draft.state !== "ready" && draft.state !== "conflict") || !draft.days) throw new Error("Planner result is not ready to review");
-    if (!/^[a-f0-9]{64}$/.test(expectedItineraryVersion) || await itineraryVersion(ctx, draft.tripId) !== expectedItineraryVersion) {
+    if (!/^[a-f0-9]{64}$/.test(expectedItineraryVersion)) {
       throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
     }
-    const reviewedSnapshot = await plannerSnapshot(ctx, draft.tripId);
-    if (!reviewedSnapshot) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const versions = await itineraryVersion(ctx, draft.tripId);
+    if (!versions || (versions.versioned !== expectedItineraryVersion && versions.legacy !== expectedItineraryVersion)) {
+      throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    }
+    const snapshotValue = await plannerSnapshotValue(ctx, draft.tripId);
+    if (!snapshotValue) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
     await writeItinerary(ctx, draft.tripId, draft.days as PlannedDays);
+    const reviewedSnapshot = JSON.stringify({ version: 1, data: convexToJson(snapshotValue as unknown as Value) });
     await ctx.db.patch(draftId, { state: "applied", reviewedSnapshot });
     await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, { tripId: draft.tripId });
+    return { tripId: draft.tripId };
+  },
+});
+
+type PlannerSnapshot = NonNullable<Awaited<ReturnType<typeof plannerSnapshotValue>>>;
+function decodePlannerSnapshot(value: string | undefined, tripId: Id<"trips">): PlannerSnapshot {
+  if (!value) throw new Error("No restorable itinerary snapshot is available");
+  let envelope: { version?: unknown; data?: unknown };
+  try { envelope = JSON.parse(value); } catch { throw new Error("Itinerary snapshot needs manual review"); }
+  if (!envelope || envelope.version !== 1 || envelope.data === undefined) throw new Error("Older itinerary snapshot needs manual review");
+  let snapshot: PlannerSnapshot;
+  try { snapshot = jsonToConvex(envelope.data as Parameters<typeof jsonToConvex>[0]) as unknown as PlannerSnapshot; }
+  catch { throw new Error("Itinerary snapshot needs manual review"); }
+  if (!snapshot || snapshot.trip?._id !== tripId || !Array.isArray(snapshot.days) || !Array.isArray(snapshot.items)) throw new Error("Itinerary snapshot needs manual review");
+  const days = new Set<string>(), items = new Set<string>(), calendarIdentities = new Set<string>();
+  for (const day of snapshot.days) {
+    if (!day || typeof day._id !== "string" || day.tripId !== tripId || days.has(day._id)) throw new Error("Itinerary snapshot needs manual review");
+    days.add(day._id);
+  }
+  for (const item of snapshot.items) {
+    if (!item || typeof item._id !== "string" || item.tripId !== tripId || !days.has(item.dayId) || items.has(item._id)) throw new Error("Itinerary snapshot needs manual review");
+    const identity = item.calendarItemId ?? item._id;
+    if (typeof identity !== "string" || calendarIdentities.has(identity)) throw new Error("Itinerary snapshot needs manual review");
+    calendarIdentities.add(identity);
+    items.add(item._id);
+  }
+  return snapshot;
+}
+
+export const getPlannerRestoreReview = query({
+  args: { ...hubCredentials, draftId: v.id("plannerDrafts") },
+  handler: async (ctx, { draftId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const draft = await ctx.db.get(draftId);
+    if (!draft || draft.kind !== "existing" || draft.state !== "applied" || !draft.tripId) return null;
+    const current = await readTripFull(ctx, draft.tripId);
+    const version = await itineraryVersion(ctx, draft.tripId);
+    if (!current || !version) return null;
+    const saved = decodePlannerSnapshot(draft.reviewedSnapshot ?? draft.baseSnapshot, draft.tripId);
+    return { draftId, tripId: draft.tripId, restoreOperationId: draft.restoreOperationId, current, saved, itineraryVersion: version.versioned };
+  },
+});
+
+export const restoreReviewedPlannerSnapshot = mutation({
+  args: { ...hubCredentials, draftId: v.id("plannerDrafts"), expectedItineraryVersion: v.string(), operationId: v.string() },
+  handler: async (ctx, { draftId, expectedItineraryVersion, operationId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(operationId)) throw new Error("Invalid restore operation identity");
+    const draft = await ctx.db.get(draftId);
+    if (!draft || draft.kind !== "existing" || draft.state !== "applied" || !draft.tripId) throw new Error("Saved itinerary not found");
+    if (draft.restoreOperationId) {
+      if (draft.restoreOperationId !== operationId) throw new Error("This saved itinerary has already been restored");
+      const versions = await itineraryVersion(ctx, draft.tripId);
+      const currentMatches = !!versions && (versions.versioned === expectedItineraryVersion || versions.legacy === expectedItineraryVersion);
+      if (draft.restoreExpectedVersion !== expectedItineraryVersion && !currentMatches) throw new Error("Restore operation belongs to a different reviewed itinerary");
+      if (!await ctx.db.get(draft.tripId)) throw new Error("The trip is no longer available");
+      return { tripId: draft.tripId };
+    }
+    if (!/^[a-f0-9]{64}$/.test(expectedItineraryVersion)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const versions = await itineraryVersion(ctx, draft.tripId);
+    if (!versions || (versions.versioned !== expectedItineraryVersion && versions.legacy !== expectedItineraryVersion)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const saved = decodePlannerSnapshot(draft.reviewedSnapshot ?? draft.baseSnapshot, draft.tripId);
+    const snapshotValue = await plannerSnapshotValue(ctx, draft.tripId);
+    if (!snapshotValue) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const beforeRestoreSnapshot = JSON.stringify({ version: 1, data: convexToJson(snapshotValue as unknown as Value) });
+    for (const item of saved.items) {
+      const oldId = ctx.db.normalizeId("tripItems", item._id);
+      if (!oldId) throw new Error("Itinerary snapshot needs manual review");
+      if (item.calendarItemId && !ctx.db.normalizeId("tripItems", item.calendarItemId)) throw new Error("Itinerary snapshot needs manual review");
+    }
+    await deleteTripChildren(ctx, draft.tripId);
+    const dayIds = new Map<string, Id<"tripDays">>();
+    for (const day of saved.days) {
+      const { _id, _creationTime, tripId: savedTripId, ...fields } = day;
+      if (!Number.isFinite(_creationTime) || !ctx.db.normalizeId("tripDays", _id) || savedTripId !== draft.tripId) throw new Error("Itinerary snapshot needs manual review");
+      dayIds.set(_id, await ctx.db.insert("tripDays", { ...fields, tripId: draft.tripId }));
+    }
+    for (const item of saved.items) {
+      const { _id, _creationTime, tripId: savedTripId, dayId: savedDayId, ...fields } = item;
+      const dayId = dayIds.get(savedDayId);
+      if (!Number.isFinite(_creationTime) || !dayId || savedTripId !== draft.tripId) throw new Error("Itinerary snapshot needs manual review");
+      await ctx.db.insert("tripItems", { ...fields, tripId: draft.tripId, dayId, calendarItemId: item.calendarItemId ?? _id });
+    }
+    await ctx.db.patch(draftId, { restoreOperationId: operationId, restoreExpectedVersion: expectedItineraryVersion, beforeRestoreSnapshot });
     return { tripId: draft.tripId };
   },
 });

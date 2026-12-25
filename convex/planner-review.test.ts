@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { createVaultSession } from "../src/lib/vault-control";
+import { jsonToConvex } from "convex/values";
 const modules = import.meta.glob("./**/*.*s");
 afterEach(() => vi.unstubAllEnvs());
 async function fixture() {
@@ -34,7 +35,7 @@ it("applies a freshly reviewed proposal once and never reapplies on retry", asyn
   const item = (await c.query(api.trips.getFull, { tripId, vaultSession }))!.items[0];
   expect(item.title).toBe("Generated stop");
   const saved = await c.run(ctx => ctx.db.get(draftId));
-  expect(JSON.parse(saved!.reviewedSnapshot!).items.map((entry: { title: string }) => entry.title)).toEqual(["Original stop"]);
+  expect((jsonToConvex(JSON.parse(saved!.reviewedSnapshot!).data) as { items: { title: string }[] }).items.map(entry => entry.title)).toEqual(["Original stop"]);
   await c.mutation(api.trips.updateItem, { itemId: item._id, patch: { title: "Later edit" }, vaultSession });
   expect(await c.mutation(api.trips.applyReviewedPlannerDraft, args)).toEqual(a);
   expect((await c.query(api.trips.getFull, { tripId, vaultSession }))!.items[0].title).toBe("Later edit");

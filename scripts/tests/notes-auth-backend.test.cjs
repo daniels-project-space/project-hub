@@ -9,6 +9,7 @@ const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
 const { ConvexHttpClient } = require('convex/browser');
 const { anyApi } = require('convex/server');
+const { jsonToConvex } = require('convex/values');
 
 const root = path.resolve(__dirname, '../..');
 const backend = process.env.CONVEX_LOCAL_BACKEND || '/opt/youtube-automation/bin/convex-local-backend';
@@ -336,9 +337,31 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       const results=await Promise.allSettled([draftA,draftB].map(draftId=>client.mutation(anyApi.trips.applyReviewedPlannerDraft,{draftId,expectedItineraryVersion:version,vaultSession})));
       assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
       const winner=[draftA,draftB][results.findIndex(result=>result.status==='fulfilled')];
-      assert.equal(JSON.parse(await client.query(anyApi.plannerFixture.snapshot,{draftId:winner})).items[0].title,'Owner edit');
+      assert.equal(jsonToConvex(JSON.parse(await client.query(anyApi.plannerFixture.snapshot,{draftId:winner})).data).items[0].title,'Owner edit');
       assert.deepEqual((await client.query(anyApi.trips.getFull,{tripId:raceTrip,vaultSession})).items.map(item=>item.title),['Generated']);
       assert.deepEqual(await client.query(anyApi.plannerFixture.jobs,{tripId:raceTrip}),['travelActions.js:enrichTripPlacesInternal']);
+      await client.mutation(anyApi.trips.remove,{tripId:raceTrip,vaultSession});
+    }
+    for (let i = 0; i < 5; i++) {
+      const raceTrip=await client.mutation(anyApi.trips.create,{title:`Restore race ${i}`,vaultSession});
+      const dayId=await client.mutation(anyApi.trips.addDay,{tripId:raceTrip,dayIndex:0,date:'2030-01-01',vaultSession});
+      await client.mutation(anyApi.trips.addItem,{tripId:raceTrip,dayId,kind:'place',title:`Restored ${i}`,startTime:'12:00',vaultSession});
+      assert.equal((await client.mutation(anyApi.trips.saveToCalendar,{tripId:raceTrip,vaultSession})).inserted,1);
+      const draftId=await client.action(anyApi.plannerFixture.make,{tripId:raceTrip});
+      const review=await client.query(anyApi.trips.getPlannerReview,{draftId,vaultSession});
+      await client.mutation(anyApi.trips.applyReviewedPlannerDraft,{draftId,expectedItineraryVersion:review.itineraryVersion,vaultSession});
+      const restoreReview=await client.query(anyApi.trips.getPlannerRestoreReview,{draftId,vaultSession});
+      const generated=(await client.query(anyApi.trips.getFull,{tripId:raceTrip,vaultSession})).items[0];
+      await client.mutation(anyApi.trips.updateItem,{itemId:generated._id,patch:{title:'Newer generated edit'},vaultSession});
+      const operationId=crypto.randomUUID();
+      await assert.rejects(client.mutation(anyApi.trips.restoreReviewedPlannerSnapshot,{draftId,expectedItineraryVersion:restoreReview.itineraryVersion,operationId,vaultSession}));
+      const version=(await client.query(anyApi.trips.getPlannerRestoreReview,{draftId,vaultSession})).itineraryVersion;
+      const args={draftId,expectedItineraryVersion:version,operationId,vaultSession};
+      const [a,b]=await Promise.all([client.mutation(anyApi.trips.restoreReviewedPlannerSnapshot,args),client.mutation(anyApi.trips.restoreReviewedPlannerSnapshot,args)]);
+      assert.deepEqual(a,b);
+      assert.equal((await client.query(anyApi.trips.getFull,{tripId:raceTrip,vaultSession})).items[0].title,`Restored ${i}`);
+      const exported=await client.mutation(anyApi.trips.saveToCalendar,{tripId:raceTrip,vaultSession});
+      assert.equal(exported.inserted,0); assert.equal(exported.alreadyExported,1);
       await client.mutation(anyApi.trips.remove,{tripId:raceTrip,vaultSession});
     }
     for (let i = 0; i < 10; i++) {

@@ -1,15 +1,65 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { useHubMutation, useHubQuery } from "@/lib/hub-react";
-import { clearPlannerOperation } from "@/lib/travel/planner-operation";
+import { clearPlannerOperation, getPlannerOperation } from "@/lib/travel/planner-operation";
 
 type ItemPreview = { title?: string; kind?: string; startTime?: string; endTime?: string; description?: string; priceGbp?: number; status?: string; address?: string; link?: string; rating?: number; tags?: string[] };
 type DayPreview = { dayIndex?: number; date?: string; summary?: string; items?: ItemPreview[] };
 function itemText(item: ItemPreview): string {
   return [item.title, item.kind, item.startTime, item.endTime, item.description, typeof item.priceGbp === "number" ? `£${item.priceGbp}` : undefined, item.status, item.address, item.link, typeof item.rating === "number" ? `Rating ${item.rating}` : undefined, Array.isArray(item.tags) ? item.tags.join(", ") : undefined].filter(Boolean).join(" · ");
+}
+
+function RestoreConfirmation({ review }: { review: NonNullable<FunctionReturnType<typeof api.trips.getPlannerRestoreReview>> }) {
+  const restore = useHubMutation(api.trips.restoreReviewedPlannerSnapshot);
+  const [checked, setChecked] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  const generation = useRef(0);
+  useEffect(() => { const lifetime = generation; lifetime.current++; return () => { lifetime.current++; }; }, []);
+  const slot = `restore:${review.draftId}`;
+  const confirm = () => {
+    if (!review.restoreOperationId) return;
+    try { clearPlannerOperation(window.sessionStorage, slot, review.restoreOperationId); setMessage("Restoration confirmed."); }
+    catch { setMessage("The itinerary was restored, but this tab could not clear its recovery record."); }
+  };
+  const run = async () => {
+    if (!checked || busy) return;
+    const current = generation.current;
+    setBusy(true); setMessage(null);
+    try {
+      const operationId = getPlannerOperation(window.sessionStorage, slot, () => crypto.randomUUID());
+      await restore({ draftId: review.draftId, expectedItineraryVersion: review.itineraryVersion, operationId });
+      if (current === generation.current) {
+        clearPlannerOperation(window.sessionStorage, slot, operationId);
+        setMessage("The previous itinerary was restored.");
+      }
+    } catch {
+      if (current === generation.current) setMessage("Restoration could not be confirmed. Review the current trip and saved request before trying again.");
+    } finally { if (current === generation.current) setBusy(false); }
+  };
+  if (review.restoreOperationId) return <div><p>The previous itinerary was restored.</p><button type="button" className="text-brass" onClick={confirm}>Confirm restoration</button>{message && <p role="status">{message}</p>}</div>;
+  const renderDays = (snapshot: typeof review.current | typeof review.saved) => snapshot.days.slice().sort((a, b) => a.dayIndex - b.dayIndex).map(day => <div key={day._id}><p>Day {day.dayIndex + 1}{day.date ? ` · ${day.date}` : ""}{day.summary ? ` · ${day.summary}` : ""}</p><ul>{snapshot.items.filter(item => item.dayId === day._id).slice().sort((a, b) => a.sortOrder - b.sortOrder).map(item => <li key={item._id}>{itemText(item)}</li>)}</ul></div>);
+  return <div className="mt-2 space-y-2">
+    <p className="font-medium">Current itinerary</p>{renderDays(review.current)}
+    <p className="font-medium">Previous saved itinerary</p>{renderDays(review.saved)}
+    <p>Restoring replaces the current itinerary items and their details. Existing calendar entries remain separate; edited or deleted events will not be overwritten or recreated.</p>
+    <label className="flex gap-2"><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} />I reviewed both itineraries and want to restore the previous one.</label>
+    <button type="button" className="text-brass disabled:opacity-50" disabled={!checked || busy} onClick={() => void run()}>{busy ? "Restoring…" : "Restore previous itinerary"}</button>
+    {message && <p role="status" className="text-amber-400">{message}</p>}
+  </div>;
+}
+
+function SavedItineraryRestore({ draftId }: { draftId: Id<"plannerDrafts"> }) {
+  const [open, setOpen] = useState(false);
+  const review = useHubQuery(api.trips.getPlannerRestoreReview, open ? { draftId } : "skip");
+  return <div className="mt-2">
+    <button type="button" className="text-brass" onClick={() => setOpen(value => !value)}>{open ? "Close previous itinerary" : "Review previous itinerary"}</button>
+    {open && review.error && <p role="alert">This saved itinerary needs manual review before it can be restored.</p>}
+    {open && review.data === null && <p role="status">The saved itinerary is unavailable.</p>}
+    {open && review.data && <RestoreConfirmation key={`${review.data.draftId}:${review.data.itineraryVersion}:${review.data.restoreOperationId ?? "pending"}`} review={review.data} />}
+  </div>;
 }
 
 function ReviewedPlan({ review }: { review: NonNullable<ReturnType<typeof useReview>["data"]> }) {
@@ -33,7 +83,7 @@ function ReviewedPlan({ review }: { review: NonNullable<ReturnType<typeof useRev
     } finally { if (current === generation.current) setBusy(false); }
   };
   const proposed = Array.isArray(review.proposedDays) ? review.proposedDays as DayPreview[] : [];
-  if (review.state === "applied") return <div><p>This request was applied.</p><button type="button" className="text-brass" onClick={clearOperation}>Confirm saved request</button>{message && <p role="status">{message}</p>}</div>;
+  if (review.state === "applied") return <div><p>This request was applied.</p><button type="button" className="text-brass" onClick={clearOperation}>Confirm saved request</button>{message && <p role="status">{message}</p>}<SavedItineraryRestore draftId={review.draftId} /></div>;
   return <div className="mt-2 space-y-2">
     <p className="font-medium">Current itinerary</p>
     {review.current.days.map(day => <div key={day._id}><p>Day {day.dayIndex + 1}{day.date ? ` · ${day.date}` : ""}{day.summary ? ` · ${day.summary}` : ""}</p><ul>{review.current.items.filter(item => item.dayId === day._id).map(item => <li key={item._id}>{itemText(item)}</li>)}</ul></div>)}

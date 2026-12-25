@@ -358,6 +358,9 @@ export default defineSchema({
     tripId: v.optional(v.id("trips")),
     baseSnapshot: v.optional(v.string()),
     reviewedSnapshot: v.optional(v.string()),
+    beforeRestoreSnapshot: v.optional(v.string()),
+    restoreOperationId: v.optional(v.string()),
+    restoreExpectedVersion: v.optional(v.string()),
     baseSelectionRevision: v.optional(v.number()),
     state: v.union(v.literal("pending"), v.literal("ready"), v.literal("applied"), v.literal("conflict")),
     days: v.optional(v.any()),
@@ -396,6 +399,8 @@ export default defineSchema({
   tripItems: defineTable({
     tripId: v.id("trips"),
     dayId: v.id("tripDays"),
+    // Restored copies share the original item's durable calendar identity.
+    calendarItemId: v.optional(v.id("tripItems")),
     kind: v.string(), // "place"|"food"|"stay"|"flight"|"transport"|"activity"
     sortOrder: v.number(),
     startTime: v.optional(v.string()), // "HH:MM"
