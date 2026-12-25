@@ -591,7 +591,7 @@ export function WealthWidget() {
                               manual cash row exists. Edits flow into byCategory.cash
                               → total, moving the net-worth headline. */}
                           {cat === "cash" && (
-                            <CashEditButton currentValue={val} />
+                            <CashEditButton cashAssets={bucket?.assets ?? []} />
                           )}
                         </span>
                         {/* Phase 19: Binance is now its OWN top-level tile, so
@@ -1263,31 +1263,37 @@ function EditValueButton({
 // row yet. Always rendered (pencil never gated on an existing row); uses the
 // UPSERTING `setCashValue` mutation, which inserts a manual "Cash" row if none
 // exists. The edited value flows into byCategory.cash → total, so the net-worth
-// headline updates immediately. `currentValue` seeds the input with the live
-// cash total so the user edits from the number they see.
-function CashEditButton({ currentValue }: { currentValue: number }) {
+// headline updates immediately. The editor targets only the manual Cash row;
+// other cash accounts, including savings, are not part of its input value.
+export function CashEditButton({ cashAssets }: { cashAssets: Array<{ label: string; source?: string; lastValueGBP?: number | null }> }) {
+  const matches = cashAssets.filter((asset) => asset.source === "manual" && asset.label === "Cash");
+  const currentValue = matches.length ? (matches[0].lastValueGBP ?? null) : 0;
   const setCash = useMutation(api.wealth.setCashValue);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const begin = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setDraft(Number.isFinite(currentValue) ? String(Math.round(currentValue)) : "");
+    setDraft(currentValue != null && Number.isFinite(currentValue) ? String(currentValue) : "");
+    setError("");
     setOpen(true);
   };
 
   const save = async (e?: React.MouseEvent | React.FormEvent) => {
     e?.stopPropagation();
     const n = Number(draft);
-    if (!Number.isFinite(n)) {
-      setOpen(false);
+    if (!draft.trim() || !Number.isFinite(n)) {
+      setError("Enter a valid Cash account value.");
       return;
     }
     setBusy(true);
     try {
       await setCash({ valueGBP: n });
       setOpen(false);
+    } catch {
+      setError("The change could not be confirmed. Check the current account value before trying again.");
     } finally {
       setBusy(false);
     }
@@ -1297,7 +1303,9 @@ function CashEditButton({ currentValue }: { currentValue: number }) {
     return (
       <button
         type="button"
-        aria-label="Edit cash value"
+        aria-label="Edit manual Cash account"
+        title={matches.length > 1 ? "Resolve duplicate Cash accounts before editing" : "Edit manual Cash account"}
+        disabled={matches.length > 1}
         onClick={begin}
         className="p-0.5 rounded text-paper-faint hover:text-brass"
       >
@@ -1311,7 +1319,7 @@ function CashEditButton({ currentValue }: { currentValue: number }) {
       className="inline-flex items-center gap-1"
       onClick={(e) => e.stopPropagation()}
     >
-      <span className="text-paper-faint">£</span>
+      <span className="text-paper-faint">Cash £</span>
       <input
         autoFocus
         type="number"
@@ -1333,6 +1341,7 @@ function CashEditButton({ currentValue }: { currentValue: number }) {
       >
         <Check className="w-3 h-3" />
       </button>
+      {error && <span role="alert" className="text-amber">{error}</span>}
     </span>
   );
 }

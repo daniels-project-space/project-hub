@@ -199,3 +199,23 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
     expect(w.totalGBP).toBe(40); // 10 manual + 30 auto (auto updated in place)
   });
 });
+
+describe("cash account isolation", () => {
+  it("does not overwrite a separate Revolut savings account when setting Cash", async () => {
+    const c = t();
+    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 1250 });
+    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 75 });
+    const rows = (await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN })).byCategory.cash.assets;
+    expect(rows.find(a => a.label === "Savings (Revolut)")?.lastValueGBP).toBe(1250);
+    expect(rows.find(a => a.label === "Cash")?.lastValueGBP).toBe(75);
+  });
+
+  it("refuses an ambiguous Cash target rather than choosing an arbitrary row", async () => {
+    const c = t();
+    const first = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "Cash", lastValueGBP: 20 });
+    const second = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "Cash", lastValueGBP: 30 });
+    await expect(c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 99 })).rejects.toThrow("Multiple manual cash accounts");
+    expect((await c.run(ctx => ctx.db.get(first)))?.lastValueGBP).toBe(20);
+    expect((await c.run(ctx => ctx.db.get(second)))?.lastValueGBP).toBe(30);
+  });
+});

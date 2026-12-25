@@ -1269,7 +1269,7 @@ export const seedBinanceSpot = mutation({
 // The Cash tile is inline-editable like Stocks, but unlike Stocks there may be
 // NO manual cash row yet (cash can come purely from auto/seeded sources). So,
 // unlike setManualAssetValue (which THROWS when no row exists), this mutation
-// UPSERTS: it patches the existing manual cash row if present, otherwise inserts
+// UPSERTS: it patches the exact named manual cash row if present, otherwise inserts
 // one (label "Cash", source "manual", category "cash"). Cash flows into
 // byCategory.cash → total, so an edit moves the net-worth headline automatically.
 // Idempotent in the sense that repeated edits just patch the same single row.
@@ -1289,10 +1289,10 @@ export const setCashValue = mutation({
       .query("assets")
       .withIndex("by_category", (q) => q.eq("category", "cash"))
       .collect();
-    // Prefer the exact-label manual row; else the first manual cash row.
-    const existing =
-      cashRows.find((r) => r.source === "manual" && r.label === desiredLabel) ??
-      cashRows.find((r) => r.source === "manual");
+    // Never update a different cash account merely because it was listed first.
+    const matches = cashRows.filter((r) => r.source === "manual" && r.label === desiredLabel);
+    if (matches.length > 1) throw new Error("Multiple manual cash accounts have this label; resolve the duplicate before editing.");
+    const existing = matches[0];
     if (existing) {
       await ctx.db.patch(existing._id, {
         lastValueGBP: valueGBP,

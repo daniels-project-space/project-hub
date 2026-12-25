@@ -67,6 +67,18 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await client.mutation(anyApi.projects.upsert,{slug:'fixture-private',name:'Synthetic protected project',status:'active',vaultSession:session});
     await client.mutation(anyApi.todos.add,{text:'Synthetic protected todo',vaultSession:session});
     const rival=new ConvexHttpClient(url);
+    await client.mutation(anyApi.wealth.checkinSavings,{valueGBP:1250,vaultSession:session});
+    const manualCash=await client.mutation(anyApi.wealth.setCashValue,{valueGBP:75.42,vaultSession:session});
+    let cashRows=(await client.query(anyApi.wealth.getWealth,{vaultSession:session})).byCategory.cash.assets;
+    assert.equal(cashRows.find(row=>row.label==='Savings (Revolut)').lastValueGBP,1250);
+    assert.equal(cashRows.find(row=>row.label==='Cash').lastValueGBP,75.42);
+    const duplicateCash=await client.mutation(anyApi.wealth.upsertAsset,{category:'cash',label:'Cash',lastValueGBP:30,vaultSession:session});
+    await assert.rejects(client.mutation(anyApi.wealth.setCashValue,{valueGBP:99,vaultSession:session}),/Multiple manual cash accounts/);
+    cashRows=(await client.query(anyApi.wealth.getWealth,{vaultSession:session})).byCategory.cash.assets;
+    assert.deepEqual(cashRows.filter(row=>row.label==='Cash').map(row=>row.lastValueGBP).sort((a,b)=>a-b),[30,75.42]);
+    for (const row of cashRows) await client.mutation(anyApi.wealth.removeAsset,{id:row._id,vaultSession:session});
+    assert.ok(manualCash.id); assert.ok(duplicateCash);
+    console.log('Disposable backend preserved the separate savings account and rejected ambiguous Cash targets.');
     for (const kind of ['events','expenses']) {
       for (let i=0;i<10;i++) {
         const id=kind==='events'
