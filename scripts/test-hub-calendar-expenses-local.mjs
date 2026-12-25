@@ -154,16 +154,17 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       const other=await client.mutation(anyApi.hunts.add,{query:'Synthetic other hunt',vaultSession:session});
       const requestId='fixture-request-race-'+String(i).padStart(4,'0'),tokens=['replay-a-'+i,'replay-b-'+i];
       const claims=await Promise.all([
-        admin.mutation(anyApi.hunts._claimRun,{id,token:tokens[0],scheduled:false,requestId}),
-        rivalAdmin.mutation(anyApi.hunts._claimRun,{id,token:tokens[1],scheduled:false,requestId}),
+        admin.mutation(anyApi.hunts._claimRun,{id,token:tokens[0],scheduled:false,requestId,expectedRevision:0}),
+        rivalAdmin.mutation(anyApi.hunts._claimRun,{id,token:tokens[1],scheduled:false,requestId,expectedRevision:0}),
       ]);
       assert.equal(claims.filter(x=>x?.hunt).length,1);
       assert.equal(claims.filter(x=>x?.replay?.state==='running').length,1);
       const winner=claims[0]?.hunt?0:1;
       await admin.mutation(anyApi.hunts._recordRun,{id,token:tokens[winner],result:'Synthetic result',found:false});
-      assert.deepEqual(await client.action(anyApi.hunts.runNow,{id,requestId,vaultSession:session}),{found:false,summary:'Synthetic result'});
-      await assert.rejects(client.action(anyApi.hunts.runNow,{id:other,requestId,vaultSession:session}));
-      await assert.rejects(client.action(anyApi.hunts.runNow,{id,requestId}));
+      assert.deepEqual(await admin.mutation(anyApi.hunts._claimRun,{id,token:'stale-version-'+i,scheduled:false,requestId:'fixture-stale-version-'+String(i).padStart(4,'0'),expectedRevision:0}),{stale:true});
+      assert.deepEqual(await client.action(anyApi.hunts.runNow,{id,requestId,expectedRevision:0,vaultSession:session}),{found:false,summary:'Synthetic result'});
+      await assert.rejects(client.action(anyApi.hunts.runNow,{id:other,requestId,expectedRevision:0,vaultSession:session}));
+      await assert.rejects(client.action(anyApi.hunts.runNow,{id,requestId,expectedRevision:0}));
       await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
       await client.mutation(anyApi.hunts.remove,{id:other,vaultSession:session});
     }

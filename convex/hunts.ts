@@ -125,7 +125,7 @@ export const update = mutation({
     if (schedule !== undefined) patch.schedule = schedule;
     if (maxRuns !== undefined) patch.maxRuns = maxRuns;
     if (criteria !== undefined) patch.criteria = criteria;
-    if (Object.keys(patch).length > 0) await ctx.db.patch(id, patch);
+    if (Object.keys(patch).length > 0) await ctx.db.patch(id, { ...patch, revision: (current.revision ?? 0) + 1 });
     return id;
   },
 });
@@ -150,7 +150,7 @@ export const clearBlocked = mutation({
     if (!hunt || hunt.runClaim?.state !== "blocked" || hunt.runClaim.token !== expectedToken) {
       throw new Error("Blocked hunt state changed; review it before trying again.");
     }
-    await ctx.db.patch(id, { active: false, runClaim: undefined });
+    await ctx.db.patch(id, { active: false, runClaim: undefined, revision: (hunt.revision ?? 0) + 1 });
     return { cleared: true, active: false };
   },
 });
@@ -165,23 +165,24 @@ export const getRunRequest = query({
     const request = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", requestId)).unique();
     if (!request) return null;
     if (request.huntId !== id) throw new Error("Hunt request identity belongs to another hunt.");
-    return { state: request.state, result: request.result ?? null, createdAt: request.createdAt };
+    return { state: request.state, result: request.result ?? null, expectedRevision: request.expectedRevision, createdAt: request.createdAt };
   },
 });
 
 /** Kick a single hunt check immediately from the widget ("check now"). */
 export const runNow = action({
-  args: { ...hubCredentials, id: v.id("hunts"), requestId: v.string() },
+  args: { ...hubCredentials, id: v.id("hunts"), requestId: v.string(), expectedRevision: v.number() },
   handler: async (
     ctx,
-    { id, requestId, vaultToken, vaultSession },
+    { id, requestId, expectedRevision, vaultToken, vaultSession },
   ): Promise<
     { skipped: boolean; reason?: string } | { found: boolean; summary: string }
   > => {
     await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken, vaultSession });
     await ctx.runQuery(internal.vaultAuth.authorizeHuntAction, { vaultToken, vaultSession });
     if (!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)) throw new Error("Invalid hunt request identity.");
-    return await ctx.runAction(internal.huntActions.runHunt, { huntId: id, requestId });
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("Invalid hunt revision.");
+    return await ctx.runAction(internal.huntActions.runHunt, { huntId: id, requestId, expectedRevision });
   },
 });
 
@@ -198,20 +199,22 @@ export const _get = internalQuery({
 
 /** A claim never expires automatically: an interrupted provider call may have cost money. */
 export const _claimRun = internalMutation({
-  args: { id: v.id("hunts"), token: v.string(), scheduled: v.boolean(), requestId: v.optional(v.string()) },
-  handler: async (ctx, { id, token, scheduled, requestId }) => {
+  args: { id: v.id("hunts"), token: v.string(), scheduled: v.boolean(), requestId: v.optional(v.string()), expectedRevision: v.optional(v.number()) },
+  handler: async (ctx, { id, token, scheduled, requestId, expectedRevision }) => {
     if (scheduled && requestId) throw new Error("Invalid scheduled hunt request.");
     if (requestId) {
+      if (expectedRevision === undefined || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error("Invalid hunt revision.");
       const previous = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", requestId)).unique();
       if (previous) {
-        if (previous.huntId !== id) throw new Error("Hunt request identity belongs to another hunt.");
+        if (previous.huntId !== id || previous.expectedRevision !== expectedRevision) throw new Error("Hunt request identity does not match.");
         return { replay: { state: previous.state, result: previous.result } };
       }
     }
     const hunt = await ctx.db.get(id);
     if (!hunt || !hunt.active || hunt.runClaim || (hunt.runs ?? 0) >= (hunt.maxRuns ?? DEFAULT_MAX_RUNS)) return null;
+    if (requestId && (hunt.revision ?? 0) !== expectedRevision) return { stale: true as const };
     if (scheduled && hunt.lastCheckedAt != null && Date.now() - hunt.lastCheckedAt < scheduleToMs(hunt.schedule)) return null;
-    if (requestId) await ctx.db.insert("huntRunRequests", { requestId, huntId: id, token, createdAt: Date.now(), state: "running" });
+    if (requestId) await ctx.db.insert("huntRunRequests", { requestId, huntId: id, expectedRevision: expectedRevision!, token, createdAt: Date.now(), state: "running" });
     await ctx.db.patch(id, { runClaim: { token, startedAt: Date.now(), state: "running", ...(requestId ? { requestId } : {}) } });
     return { hunt };
   },
@@ -289,6 +292,7 @@ export const _recordRun = internalMutation({
       lastCheckedAt: Date.now(),
       lastResult: (result || "").slice(0, RESULT_MAX),
       runClaim: undefined,
+      revision: (h.revision ?? 0) + 1,
     };
     if (found || runs >= maxRuns) patch.active = false; // completed / expired
     await ctx.db.patch(id, patch);

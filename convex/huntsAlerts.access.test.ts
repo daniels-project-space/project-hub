@@ -37,7 +37,7 @@ describe("hunt and alert authorization", () => {
       [api.alerts.add, { symbol: "TEST", kind: "above", threshold: 1 }], [api.alerts.update, { id: alert, active: false }], [api.alerts.remove, { id: alert }]] as const) {
       await expect(c.mutation(fn as never, args as never)).rejects.toThrow("Vault authentication required");
     }
-    await expect(c.action(api.hunts.runNow, { id: hunt, requestId: crypto.randomUUID() })).rejects.toThrow("Vault authentication required");
+    await expect(c.action(api.hunts.runNow, { id: hunt, requestId: crypto.randomUUID(), expectedRevision: 0 })).rejects.toThrow("Vault authentication required");
     expect(await c.run(async (ctx) => ctx.db.get(hunt))).toMatchObject({ active: true, query: "Fixture" });
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -52,12 +52,12 @@ describe("hunt and alert authorization", () => {
     });
     for (const vaultToken of [data, huntOnly]) await expect(c.mutation(api.hunts.add, { query: "Fixture", vaultToken })).rejects.toThrow();
     const id = await c.mutation(api.hunts.add, { query: "Fixture", vaultToken: both });
-    for (const vaultToken of [data, huntOnly]) await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultToken })).rejects.toThrow();
-    expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultToken: both })).toEqual({ skipped: true, reason: "missing_credentials" });
+    for (const vaultToken of [data, huntOnly]) await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultToken })).rejects.toThrow();
+    expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultToken: both })).toEqual({ skipped: true, reason: "missing_credentials" });
     expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toEqual({ skipped: true });
     expect((await c.query(api.hunts.list, { vaultToken: data }))[0]).toMatchObject({ runs: 0, runClaim: { state: "blocked" } });
     await c.mutation(api.hunts.update, { id, active: false, vaultToken: both });
-    expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultToken: both })).toEqual({ skipped: true });
+    expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 1, vaultToken: both })).toEqual({ skipped: true });
     expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toEqual({ skipped: true });
     await expect(c.mutation(api.hunts.remove, { id, vaultToken: data })).rejects.toThrow("unresolved run");
     const vaultSession = createVaultSession();

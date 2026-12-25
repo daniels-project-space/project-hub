@@ -23,17 +23,47 @@ it("replays a completed manual request without another provider call and rejects
   const run = (args: object) => c.action(api.hunts.runNow, args as never);
   const requestId = "fixture-request-00000001";
   await expect(run({ id: ids[0], vaultSession })).rejects.toThrow();
-  await expect(run({ id: ids[0], requestId: "short", vaultSession })).rejects.toThrow();
+  await expect(run({ id: ids[0], requestId: "short", expectedRevision: 0, vaultSession })).rejects.toThrow();
   expect(await c.query(api.hunts.getRunRequest, { id: ids[0], requestId, vaultSession })).toBeNull();
-  const result = await run({ id: ids[0], requestId, vaultSession });
+  const result = await run({ id: ids[0], requestId, expectedRevision: 0, vaultSession });
   expect(result).toEqual({ found: false, summary: "Synthetic result" });
-  expect(await run({ id: ids[0], requestId, vaultSession })).toEqual(result);
-  await expect(run({ id: ids[1], requestId, vaultSession })).rejects.toThrow();
+  expect(await run({ id: ids[0], requestId, expectedRevision: 0, vaultSession })).toEqual(result);
+  await expect(run({ id: ids[0], requestId, expectedRevision: 1, vaultSession })).rejects.toThrow();
+  await expect(run({ id: ids[1], requestId, expectedRevision: 0, vaultSession })).rejects.toThrow();
   expect(await c.query(api.hunts.getRunRequest, { id: ids[0], requestId, vaultSession })).toMatchObject({ state: "completed", result });
   await expect(c.query(api.hunts.getRunRequest, { id: ids[0], requestId })).rejects.toThrow();
   await expect(c.query(api.hunts.getRunRequest, { id: ids[1], requestId, vaultSession })).rejects.toThrow();
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect((await c.run(async ctx => ctx.db.get(ids[0])))?.runs).toBe(1);
+});
+
+it("rejects a manual request based on an outdated hunt configuration", async () => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 }));
+  const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
+  await c.mutation(api.hunts.update, { id, criteria: "Changed criteria", vaultSession });
+  expect(await c.action(api.hunts.runNow, { id, requestId: "fixture-old-config-00001", expectedRevision: 0, vaultSession })).toEqual({ skipped: true, reason: "stale" });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("does not start a second request from an older hunt revision", async () => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  const fetchMock = vi.fn(async (input: string | URL | Request) => String(input).startsWith("https://serpapi.com/")
+    ? Response.json({ organic_results: [] })
+    : Response.json({ choices: [{ message: { content: '{"found":false,"summary":"Synthetic result"}' } }] }));
+  vi.stubGlobal("fetch", fetchMock);
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => {
+    for (const [service,keyName] of [["serpapi","SERPAPI_KEY"],["openrouter","OPENROUTER_API_KEY"]])
+      await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
+    return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
+  });
+  const run = (args: object) => c.action(api.hunts.runNow, args as never);
+  expect(await run({ id, requestId: "fixture-version-one-0001", expectedRevision: 0, vaultSession })).toEqual({ found: false, summary: "Synthetic result" });
+  expect(await run({ id, requestId: "fixture-version-two-0002", expectedRevision: 0, vaultSession })).toEqual({ skipped: true, reason: "stale" });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect((await c.run(async ctx => ctx.db.get(id)))?.runs).toBe(1);
 });
 
 it("reports an in-flight replay without starting a second provider call", async () => {
@@ -52,10 +82,10 @@ it("reports an in-flight replay without starting a second provider call", async 
       await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
     return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
   });
-  const args = { id, requestId: "fixture-inflight-00000001", vaultSession };
+  const args = { id, requestId: "fixture-inflight-00000001", expectedRevision: 0, vaultSession };
   const first = c.action(api.hunts.runNow, args);
   await started;
-  expect(await c.query(api.hunts.getRunRequest, args)).toMatchObject({ state: "running", result: null });
+  expect(await c.query(api.hunts.getRunRequest, { id: args.id, requestId: args.requestId, vaultSession })).toMatchObject({ state: "running", result: null });
   expect(await c.action(api.hunts.runNow, args)).toEqual({ skipped: true, reason: "in_progress" });
   expect(fetchMock).toHaveBeenCalledTimes(1);
   release(); const result = await first;
@@ -71,18 +101,18 @@ it("replays uncertain and blocked outcomes without a provider retry", async () =
   try {
     const c = convexTest(schema, modules), vaultSession = createVaultSession();
     const blockedId = await c.run(async ctx => ctx.db.insert("hunts", { query: "Blocked fixture", active: true, createdAt: 1 }));
-    const blocked = { id: blockedId, requestId: "fixture-blocked-0000001", vaultSession };
+    const blocked = { id: blockedId, requestId: "fixture-blocked-0000001", expectedRevision: 0, vaultSession };
     expect(await c.action(api.hunts.runNow, blocked)).toEqual({ skipped: true, reason: "missing_credentials" });
-    expect(await c.query(api.hunts.getRunRequest, blocked)).toMatchObject({ state: "blocked", result: null });
+    expect(await c.query(api.hunts.getRunRequest, { id: blocked.id, requestId: blocked.requestId, vaultSession })).toMatchObject({ state: "blocked", result: null });
     expect(await c.action(api.hunts.runNow, blocked)).toEqual({ skipped: true, reason: "missing_credentials" });
     const id = await c.run(async ctx => {
       for (const [service,keyName] of [["serpapi","SERPAPI_KEY"],["openrouter","OPENROUTER_API_KEY"]])
         await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
       return await ctx.db.insert("hunts", { query: "Uncertain fixture", active: true, createdAt: 2 });
     });
-    const args = { id, requestId: "fixture-uncertain-00001", vaultSession };
+    const args = { id, requestId: "fixture-uncertain-00001", expectedRevision: 0, vaultSession };
     await expect(c.action(api.hunts.runNow, args)).rejects.toThrow("could not be confirmed");
-    expect(await c.query(api.hunts.getRunRequest, args)).toMatchObject({ state: "uncertain", result: null });
+    expect(await c.query(api.hunts.getRunRequest, { id: args.id, requestId: args.requestId, vaultSession })).toMatchObject({ state: "uncertain", result: null });
     expect(await c.action(api.hunts.runNow, args)).toEqual({ skipped: true, reason: "uncertain" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   } finally { warn.mockRestore(); }
@@ -104,7 +134,7 @@ it("does not run providers twice when manual and scheduled entry paths overlap",
       await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
     return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
   });
-  const manual = c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession });
+  const manual = c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession });
   await started;
   const scheduled = c.action(internal.huntActions.enqueueDueHunts, {});
   await new Promise(resolve => setTimeout(resolve, 30));
@@ -127,8 +157,8 @@ it("keeps an uncertain provider failure fenced from manual and scheduled retries
         await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
       return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
     });
-    await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).rejects.toThrow("could not be confirmed");
-    expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).toEqual({ skipped: true });
+    await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).rejects.toThrow("could not be confirmed");
+    expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).toEqual({ skipped: true });
     expect(await c.action(internal.huntActions.enqueueDueHunts, {})).toMatchObject({ dueCount: 0, ran: 0 });
     await expect(c.mutation(api.hunts.remove, { id, vaultSession })).rejects.toThrow("unresolved run");
     await expect(c.mutation(api.hunts.update, { id, criteria: "Changed", vaultSession })).rejects.toThrow("unresolved run");
@@ -159,7 +189,7 @@ it.each([
       await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
     return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
   });
-  await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).rejects.toThrow("could not be confirmed");
+  await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).rejects.toThrow("could not be confirmed");
   const row = await c.run(async ctx => ctx.db.get(id));
   expect(row?.active).toBe(true); expect(row?.runs ?? 0).toBe(0); expect(row?.lastResult).toBeUndefined();
   expect(row?.runClaim?.state).toBe("uncertain");
@@ -178,7 +208,7 @@ it.each([false, true])("records a genuine boolean %s decision and keeps supporte
       await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
     return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
   });
-  expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).toEqual({ found, summary: "Synthetic result" });
+  expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).toEqual({ found, summary: "Synthetic result" });
   const row = await c.run(async ctx => ctx.db.get(id));
   expect(row?.runs).toBe(1); expect(row?.active).toBe(!found); expect(row?.runClaim).toBeUndefined();
 });
@@ -196,7 +226,7 @@ it.each([
       await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
     return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
   });
-  await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).rejects.toThrow("could not be confirmed");
+  await expect(c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).rejects.toThrow("could not be confirmed");
   const row = await c.run(async ctx => ctx.db.get(id));
   expect(row?.runClaim?.state).toBe("uncertain"); expect(row?.runs ?? 0).toBe(0);
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -213,7 +243,7 @@ it("accepts a structurally valid empty search result", async () => {
       await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
     return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
   });
-  expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).toEqual({ found: false, summary: "No matching result" });
+  expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).toEqual({ found: false, summary: "No matching result" });
   expect((await c.run(async ctx => ctx.db.get(id)))?.runs).toBe(1);
 });
 
@@ -232,7 +262,7 @@ it("blocks a hunt with missing provider credentials without consuming a run or r
   const c = convexTest(schema, modules), vaultSession = createVaultSession();
   const id = await c.run(async ctx => ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 }));
   const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
-  expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession })).toEqual({ skipped: true, reason: "missing_credentials" });
+  expect(await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession })).toEqual({ skipped: true, reason: "missing_credentials" });
   expect(await c.action(internal.huntActions.enqueueDueHunts, {})).toMatchObject({ dueCount: 0, ran: 0 });
   const row = await c.run(async ctx => ctx.db.get(id));
   expect(row?.runClaim?.state).toBe("blocked"); expect(row?.runs ?? 0).toBe(0);
@@ -243,7 +273,7 @@ it("only permits an authorized, exact blocked-claim recovery and leaves the hunt
   vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
   const c = convexTest(schema, modules), vaultSession = createVaultSession();
   const id = await c.run(async ctx => ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 }));
-  await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), vaultSession });
+  await c.action(api.hunts.runNow, { id, requestId: crypto.randomUUID(), expectedRevision: 0, vaultSession });
   const claim = (await c.run(async ctx => ctx.db.get(id)))!.runClaim!;
   const clear = (args: object) => c.mutation((api.hunts as never as { clearBlocked: never }).clearBlocked, args as never);
   await expect(clear({ id, expectedToken: claim.token })).rejects.toThrow();

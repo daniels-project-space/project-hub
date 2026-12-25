@@ -45,7 +45,7 @@ import type { Doc } from "./_generated/dataModel";
 const OPENROUTER_MODEL = "deepseek/deepseek-v4-flash";
 const OPENROUTER_PROVIDERS = { only: ["deepseek", "alibaba"] };
 const RESULT_MAX = 500; // aria capped last_result at 500 chars
-type HuntClaim = { hunt: Doc<"hunts"> } | { replay: { state: "running" | "completed" | "uncertain" | "blocked"; result?: { found: boolean; summary: string } } } | null;
+type HuntClaim = { hunt: Doc<"hunts"> } | { replay: { state: "running" | "completed" | "uncertain" | "blocked"; result?: { found: boolean; summary: string } } } | { stale: true } | null;
 type HuntOutcome = { skipped: boolean; reason?: string } | { found: boolean; summary: string };
 
 async function getSecret(
@@ -155,11 +155,12 @@ async function llmEvaluate(
  * found or maxRuns.
  */
 export const runHunt = internalAction({
-  args: { huntId: v.id("hunts"), scheduled: v.optional(v.boolean()), requestId: v.optional(v.string()) },
-  handler: async (ctx, { huntId, scheduled, requestId }): Promise<HuntOutcome> => {
+  args: { huntId: v.id("hunts"), scheduled: v.optional(v.boolean()), requestId: v.optional(v.string()), expectedRevision: v.optional(v.number()) },
+  handler: async (ctx, { huntId, scheduled, requestId, expectedRevision }): Promise<HuntOutcome> => {
     const token = randomUUID();
-    const claim: HuntClaim = await ctx.runMutation(internal.hunts._claimRun, { id: huntId, token, scheduled: scheduled ?? false, requestId });
+    const claim: HuntClaim = await ctx.runMutation(internal.hunts._claimRun, { id: huntId, token, scheduled: scheduled ?? false, requestId, expectedRevision });
     if (!claim) return { skipped: true };
+    if ("stale" in claim) return { skipped: true, reason: "stale" };
     if ("replay" in claim) {
       if (claim.replay.state === "completed") {
         if (!claim.replay.result) throw new Error("Hunt request result is unavailable.");
