@@ -23,9 +23,8 @@
  * 2026-07-03: switched off the vault's ANTHROPIC_API_KEY — that org has ZERO
  * credits (every call 400s), so hunts would have silently failed on first use.
  * DeepSeek via OpenRouter is the house standard for cheap JSON evals (same
- * setup as rental-manager-v2). If a key is absent the hunt still records a
- * graceful "no signal" result and bumps `runs` — it never crashes the cron or
- * fakes a positive.
+ * setup as rental-manager-v2). If a key is absent, the hunt is blocked without
+ * a provider request or consuming a run, pending owner review.
  *
  * TRIGGER.DEV NOTE (Phase E): the plan named Trigger.dev/Mastra as the executor.
  * The project has NO trigger.config / trigger dir / @trigger.dev dep installed,
@@ -36,6 +35,7 @@
  * secrets (service "trigger"). No schema/widget change needed for that swap.
  */
 import { v } from "convex/values";
+import { randomUUID } from "node:crypto";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 
@@ -53,17 +53,17 @@ async function getSecret(
   return await ctx.runQuery(internal.wealth.readSecret, { service, keyName });
 }
 
-async function safeJson(url: string, init?: any): Promise<any | null> {
+async function safeJson(url: string, init?: any): Promise<any> {
   try {
     const res = await fetch(url, init);
     if (!res.ok) {
       console.warn("hunts: provider request failed", { status: res.status });
-      return null;
+      throw new Error("Provider request failed");
     }
     return await res.json();
   } catch {
     console.warn("hunts: provider request failed");
-    return null;
+    throw new Error("Provider request failed");
   }
 }
 
@@ -144,36 +144,35 @@ async function llmEvaluate(
  * found or maxRuns.
  */
 export const runHunt = internalAction({
-  args: { huntId: v.id("hunts") },
-  handler: async (ctx, { huntId }) => {
-    const hunt = await ctx.runQuery(internal.hunts._get, { id: huntId });
-    if (!hunt || !hunt.active) return { skipped: true };
+  args: { huntId: v.id("hunts"), scheduled: v.optional(v.boolean()) },
+  handler: async (ctx, { huntId, scheduled }) => {
+    const token = randomUUID();
+    const hunt = await ctx.runMutation(internal.hunts._claimRun, { id: huntId, token, scheduled: scheduled ?? false });
+    if (!hunt) return { skipped: true };
 
-    const serpKey = await getSecret(ctx, "serpapi", "SERPAPI_KEY");
-    const llmKey = await getSecret(ctx, "openrouter", "OPENROUTER_API_KEY");
+    try {
+      const serpKey = await getSecret(ctx, "serpapi", "SERPAPI_KEY");
+      const llmKey = await getSecret(ctx, "openrouter", "OPENROUTER_API_KEY");
 
-    let result: { found: boolean; summary: string };
-    if (!serpKey || !llmKey) {
-      result = {
-        found: false,
-        summary:
-          "No check run: missing " +
-          [!serpKey && "SERPAPI_KEY", !llmKey && "OPENROUTER_API_KEY"]
-            .filter(Boolean)
-            .join(" + ") +
-          " in vault.",
-      };
-    } else {
+      if (!serpKey || !llmKey) {
+        await ctx.runMutation(internal.hunts._markRunBlocked, { id: huntId, token });
+        return { skipped: true, reason: "missing_credentials" };
+      }
       const evidence = await webSignal(hunt.query, serpKey);
-      result = await llmEvaluate(hunt.query, hunt.criteria, evidence, llmKey);
-    }
+      const result = await llmEvaluate(hunt.query, hunt.criteria, evidence, llmKey);
 
-    await ctx.runMutation(internal.hunts._recordRun, {
-      id: huntId,
-      result: result.summary,
-      found: result.found,
-    });
-    return { found: result.found, summary: result.summary };
+      await ctx.runMutation(internal.hunts._recordRun, {
+        id: huntId,
+        token,
+        result: result.summary,
+        found: result.found,
+      });
+      return { found: result.found, summary: result.summary };
+    } catch {
+      // Do not automatically retry: provider or persistence may have completed.
+      await ctx.runMutation(internal.hunts._markRunUncertain, { id: huntId, token }).catch(() => {});
+      throw new Error("Hunt run could not be confirmed; review its status before trying again.");
+    }
   },
 });
 
@@ -192,10 +191,16 @@ export const enqueueDueHunts = internalAction({
       {},
     );
     let ran = 0;
+    let failed = 0;
     for (const h of due) {
-      await ctx.runAction(internal.huntActions.runHunt, { huntId: h._id });
-      ran++;
+      try {
+        const outcome = await ctx.runAction(internal.huntActions.runHunt, { huntId: h._id, scheduled: true });
+        if (!("skipped" in outcome)) ran++;
+      } catch {
+        failed++;
+        console.warn("hunts: scheduled run could not be confirmed");
+      }
     }
-    return { dueCount: due.length, ran };
+    return { dueCount: due.length, ran, failed };
   },
 });

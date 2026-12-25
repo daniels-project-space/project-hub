@@ -205,6 +205,7 @@ export default defineSchema({
   // the checker; table defined now). Field names match the Phase plan contract;
   // optional fields preserve aria/lib/hunts.js semantics (schedule/maxRuns/runs).
   hunts: defineTable({
+    runClaim: v.optional(v.object({ token: v.string(), startedAt: v.number(), state: v.union(v.literal("running"), v.literal("uncertain"), v.literal("blocked")) })),
     query: v.string(), // the hunt task, e.g. "Sony A7IV under £1500"
     criteria: v.optional(v.string()), // optional structured criteria / stop_when
     schedule: v.optional(v.string()), // cron expression (aria parity)

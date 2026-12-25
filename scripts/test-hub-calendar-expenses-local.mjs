@@ -132,6 +132,23 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     }
     for(const id of [...activeHunts,...paused]) await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
     console.log('Ten concurrent hunt-capacity races passed without provider calls.');
+    const admin=new ConvexHttpClient(url), rivalAdmin=new ConvexHttpClient(url);
+    admin.setAdminAuth(key);rivalAdmin.setAdminAuth(key);
+    for(let i=0;i<10;i++) {
+      const id=await client.mutation(anyApi.hunts.add,{query:'Synthetic run claim',vaultSession:session});
+      const tokens=['fixture-a-'+i,'fixture-b-'+i];
+      const claims=await Promise.all([
+        admin.mutation(anyApi.hunts._claimRun,{id,token:tokens[0],scheduled:false}),
+        rivalAdmin.mutation(anyApi.hunts._claimRun,{id,token:tokens[1],scheduled:true}),
+      ]);
+      assert.equal(claims.filter(Boolean).length,1);
+      const winner=claims[0]?0:1;
+      await assert.rejects(admin.mutation(anyApi.hunts._recordRun,{id,token:tokens[1-winner],result:'Stale',found:false}));
+      await admin.mutation(anyApi.hunts._recordRun,{id,token:tokens[winner],result:'Synthetic',found:false});
+      assert.equal(await admin.mutation(anyApi.hunts._claimRun,{id,token:'stale-schedule-'+i,scheduled:true}),null);
+      await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
+    }
+    console.log('Ten concurrent manual/scheduled hunt claims passed without provider calls.');
     const nextEnv={PATH:process.env.PATH,HOME:tmp,NODE_ENV:'development',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_CONVEX_URL:url,PROJECT_HUB_VAULT_SESSION_SECRET:sessionSecret,NEXT_FONT_GOOGLE_MOCKED_RESPONSES:fontFixture};
     next=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--webpack','--hostname','127.0.0.1','--port',String(web)],{cwd:app,env:nextEnv,stdio:'ignore',detached:true});
     await until(async()=>{if(next.exitCode!==null)throw Error('Next exited');try{return(await fetch(origin+'/api/vault/session')).ok}catch{return false}},'local Next',900);

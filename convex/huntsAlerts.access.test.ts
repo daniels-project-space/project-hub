@@ -53,13 +53,13 @@ describe("hunt and alert authorization", () => {
     for (const vaultToken of [data, huntOnly]) await expect(c.mutation(api.hunts.add, { query: "Fixture", vaultToken })).rejects.toThrow();
     const id = await c.mutation(api.hunts.add, { query: "Fixture", vaultToken: both });
     for (const vaultToken of [data, huntOnly]) await expect(c.action(api.hunts.runNow, { id, vaultToken })).rejects.toThrow();
-    expect(await c.action(api.hunts.runNow, { id, vaultToken: both })).toMatchObject({ found: false });
-    expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toMatchObject({ found: false });
-    expect((await c.query(api.hunts.list, { vaultToken: data }))[0].runs).toBe(2);
+    expect(await c.action(api.hunts.runNow, { id, vaultToken: both })).toEqual({ skipped: true, reason: "missing_credentials" });
+    expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toEqual({ skipped: true });
+    expect((await c.query(api.hunts.list, { vaultToken: data }))[0]).toMatchObject({ runs: 0, runClaim: { state: "blocked" } });
     await c.mutation(api.hunts.update, { id, active: false, vaultToken: both });
     expect(await c.action(api.hunts.runNow, { id, vaultToken: both })).toEqual({ skipped: true });
     expect(await c.action(internal.huntActions.runHunt, { huntId: id })).toEqual({ skipped: true });
-    await c.mutation(api.hunts.remove, { id, vaultToken: data });
+    await expect(c.mutation(api.hunts.remove, { id, vaultToken: data })).rejects.toThrow("unresolved run");
     const vaultSession = createVaultSession();
     const alert = await c.mutation(api.alerts.add, { symbol: "TEST", kind: "above", threshold: 1, vaultSession });
     await c.mutation(api.alerts.update, { id: alert, threshold: 2, vaultSession });
@@ -87,9 +87,10 @@ describe("hunt and alert authorization", () => {
         }
         return await ctx.db.insert("hunts", { query: "Fixture", active: true, createdAt: 1 });
       });
-      await c.action(internal.huntActions.runHunt, { huntId: id });
+      await expect(c.action(internal.huntActions.runHunt, { huntId: id })).rejects.toThrow("could not be confirmed");
+      const second = await c.run(async (ctx) => ctx.db.insert("hunts", { query: "Second fixture", active: true, createdAt: 2 }));
       throws = true;
-      await c.action(internal.huntActions.runHunt, { huntId: id });
+      await expect(c.action(internal.huntActions.runHunt, { huntId: second })).rejects.toThrow("could not be confirmed");
       expect(warn).toHaveBeenCalled();
       expect(warn.mock.calls.flat().map(String).join(" ")).not.toContain(secret);
     } finally { warn.mockRestore(); }

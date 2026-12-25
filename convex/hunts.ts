@@ -112,9 +112,12 @@ export const update = mutation({
   handler: async (ctx, { id, active, schedule, maxRuns, criteria, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     await requireHubHuntAction(ctx, { vaultToken, vaultSession });
+    const current = await ctx.db.get(id);
+    if (!current) throw new Error("Hunt not found.");
+    if (current.runClaim && (active === true || schedule !== undefined || maxRuns !== undefined || criteria !== undefined)) {
+      throw new Error("Hunt has an unresolved run; only pausing is available.");
+    }
     if (active === true) {
-      const current = await ctx.db.get(id);
-      if (!current) throw new Error("Hunt not found.");
       if (!current.active) await assertHuntCapacity(ctx);
     }
     const patch: Record<string, unknown> = {};
@@ -131,6 +134,8 @@ export const remove = mutation({
   args: { ...hubCredentials, id: v.id("hunts") },
   handler: async (ctx, { id, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const hunt = await ctx.db.get(id);
+    if (hunt?.runClaim) throw new Error("Hunt has an unresolved run and cannot be removed.");
     await ctx.db.delete(id);
   },
 });
@@ -161,6 +166,36 @@ export const _get = internalQuery({
   },
 });
 
+/** A claim never expires automatically: an interrupted provider call may have cost money. */
+export const _claimRun = internalMutation({
+  args: { id: v.id("hunts"), token: v.string(), scheduled: v.boolean() },
+  handler: async (ctx, { id, token, scheduled }) => {
+    const hunt = await ctx.db.get(id);
+    if (!hunt || !hunt.active || hunt.runClaim || (hunt.runs ?? 0) >= (hunt.maxRuns ?? DEFAULT_MAX_RUNS)) return null;
+    if (scheduled && hunt.lastCheckedAt != null && Date.now() - hunt.lastCheckedAt < scheduleToMs(hunt.schedule)) return null;
+    await ctx.db.patch(id, { runClaim: { token, startedAt: Date.now(), state: "running" } });
+    return hunt;
+  },
+});
+
+export const _markRunUncertain = internalMutation({
+  args: { id: v.id("hunts"), token: v.string() },
+  handler: async (ctx, { id, token }) => {
+    const hunt = await ctx.db.get(id);
+    if (hunt?.runClaim?.token === token) await ctx.db.patch(id, { runClaim: { ...hunt.runClaim, state: "uncertain" } });
+  },
+});
+
+/** No provider request was made; keep a visible block until credentials are reviewed. */
+export const _markRunBlocked = internalMutation({
+  args: { id: v.id("hunts"), token: v.string() },
+  handler: async (ctx, { id, token }) => {
+    const hunt = await ctx.db.get(id);
+    if (!hunt || hunt.runClaim?.token !== token || hunt.runClaim.state !== "running") throw new Error("Hunt run is no longer current.");
+    await ctx.db.patch(id, { runClaim: { ...hunt.runClaim, state: "blocked" } });
+  },
+});
+
 /** Active hunts whose last check is older than their cadence (or never run). */
 export const _dueActive = internalQuery({
   args: {},
@@ -172,7 +207,7 @@ export const _dueActive = internalQuery({
       .collect();
     return active.filter((h) => {
       const cadence = scheduleToMs(h.schedule);
-      return h.lastCheckedAt == null || now - h.lastCheckedAt >= cadence;
+      return !h.runClaim && (h.lastCheckedAt == null || now - h.lastCheckedAt >= cadence);
     });
   },
 });
@@ -184,18 +219,20 @@ export const _dueActive = internalQuery({
 export const _recordRun = internalMutation({
   args: {
     id: v.id("hunts"),
+    token: v.string(),
     result: v.string(),
     found: v.boolean(),
   },
-  handler: async (ctx, { id, result, found }) => {
+  handler: async (ctx, { id, token, result, found }) => {
     const h = await ctx.db.get(id);
-    if (!h) return null;
+    if (!h || h.runClaim?.token !== token || h.runClaim.state !== "running") throw new Error("Hunt run is no longer current.");
     const runs = (h.runs ?? 0) + 1;
     const maxRuns = h.maxRuns ?? DEFAULT_MAX_RUNS;
     const patch: Record<string, unknown> = {
       runs,
       lastCheckedAt: Date.now(),
       lastResult: (result || "").slice(0, RESULT_MAX),
+      runClaim: undefined,
     };
     if (found || runs >= maxRuns) patch.active = false; // completed / expired
     await ctx.db.patch(id, patch);

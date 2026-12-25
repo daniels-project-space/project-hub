@@ -16,6 +16,8 @@ The same fixture seeds a synthetic daily-idea record directly into the disposabl
 
 With scheduled jobs disabled, it races two hunt resumptions and an add against a resumption, five times each, against the ten-active-hunt limit. It does not run hunts or call external providers.
 
+It also races manual and scheduled internal hunt claims ten times, rejects a stale completion token, and verifies that a completed run is not immediately due again. These tests use disposable records and never start a provider request.
+
 It also seeds fictional music-income figures into that backend and checks anonymous denial, display in both authenticated tabs, and removal on sign-out. It does not poll music-house or any external provider.
 
 For search and the command center, the fixture uses actual components and protected query routes with a synthetic project and to-do. It exercises the real to-do provider and widget in two tabs, including sign-out, sign-in and another sign-out; the logout checks have a three-second bound, shorter than the provider's 30-second polling interval. Settings, weather and the settings panel are replaced with fixtures. The focused component test separately checks search when a synthetic to-do provider retains data.
