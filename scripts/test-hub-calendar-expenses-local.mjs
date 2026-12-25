@@ -59,7 +59,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     fs.writeFileSync(path.join(app,'src/components/settings-provider.tsx'),`"use client"; export function useSettings(){return {get:(_key:string,fallback:unknown)=>fallback}}`);
     fs.writeFileSync(path.join(app,'src/components/weather-chip.tsx'),`"use client"; export function WeatherChip(){return null}`);
     fs.writeFileSync(path.join(app,'src/app/providers.tsx'),`"use client"; import {HubTransportProvider} from "@/lib/hub-react"; import {TodosProvider} from "@/lib/todos-client"; export function Providers({children}:{children:React.ReactNode}){return <HubTransportProvider><TodosProvider>{children}</TodosProvider></HubTransportProvider>}`);
-    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {TodoWidget} from "@/components/widgets/todo-widget"; import {HuntsWidget} from "@/components/widgets/hunts-widget"; import {WealthWidget} from "@/components/widgets/wealth-widget"; import {CalendarExportControl} from "@/components/travel/calendar-export-control"; import {TripNotes} from "@/components/travel/trip-notes"; import {TripTodos} from "@/components/travel/trip-todos"; import {FlightChip} from "@/components/travel/flight-chip"; import {BudgetControl} from "@/components/travel/budget-control"; import {useHubQuery} from "@/lib/hub-react"; import {api} from "../../convex/_generated/api"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; function FixtureCalendarExport(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic browser export");return <CalendarExportControl tripId={trip?._id??null} hasItems={!!trip}/>}; function FixtureTripNotes(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic notes trip");const {data:full}=useHubQuery(api.trips.getFull,trip?{tripId:trip._id}:"skip");return full?<TripNotes key={full.trip._id} tripId={full.trip._id} notes={full.trip.notes} notesRevision={full.trip.notesRevision??0}/>:null}; function FixtureChecklist(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic checklist trip");return trip?<section id="fixture-checklist"><TripTodos key={trip._id} tripId={trip._id}/></section>:null}; function FixtureBudget(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic budget trip");return trip?<section id="fixture-budget"><BudgetControl key={trip._id} tripId={trip._id} total={50}/></section>:null}; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><button id="fixture-login" onClick={()=>notifyHubSessionChange(true)}>Fixture login</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/><TodoWidget/><HuntsWidget/><WealthWidget/><FixtureCalendarExport/><FixtureTripNotes/><FixtureChecklist/><FixtureBudget/><section id="fixture-flight"><FlightChip/></section></main>}`);
+    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {TodoWidget} from "@/components/widgets/todo-widget"; import {HuntsWidget} from "@/components/widgets/hunts-widget"; import {WealthWidget} from "@/components/widgets/wealth-widget"; import {CalendarExportControl} from "@/components/travel/calendar-export-control"; import {TripNotes} from "@/components/travel/trip-notes"; import {TripTodos} from "@/components/travel/trip-todos"; import {FlightChip} from "@/components/travel/flight-chip"; import {BudgetControl} from "@/components/travel/budget-control"; import {GuardedItineraryTimeline} from "@/components/travel/guarded-itinerary-timeline"; import {useHubQuery} from "@/lib/hub-react"; import {api} from "../../convex/_generated/api"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; function FixtureCalendarExport(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic browser export");return <CalendarExportControl tripId={trip?._id??null} hasItems={!!trip}/>}; function FixtureTripNotes(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic notes trip");const {data:full}=useHubQuery(api.trips.getFull,trip?{tripId:trip._id}:"skip");return full?<TripNotes key={full.trip._id} tripId={full.trip._id} notes={full.trip.notes} notesRevision={full.trip.notesRevision??0}/>:null}; function FixtureChecklist(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic checklist trip");return trip?<section id="fixture-checklist"><TripTodos key={trip._id} tripId={trip._id}/></section>:null}; function FixtureBudget(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic budget trip");return trip?<section id="fixture-budget"><BudgetControl key={trip._id} tripId={trip._id} total={50}/></section>:null}; function FixtureItinerary(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic itinerary trip");const {data:full}=useHubQuery(api.trips.getFull,trip?{tripId:trip._id}:"skip");return full?<section id="fixture-itinerary"><GuardedItineraryTimeline key={full.trip._id} tripId={full.trip._id} days={full.days} items={full.items} enabledCategories={["restaurants"]} onSetStatus={()=>{}} onRemoveItem={()=>{}} onAddItem={()=>{}}/></section>:null}; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><button id="fixture-login" onClick={()=>notifyHubSessionChange(true)}>Fixture login</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/><TodoWidget/><HuntsWidget/><WealthWidget/><FixtureCalendarExport/><FixtureTripNotes/><FixtureChecklist/><FixtureBudget/><FixtureItinerary/><section id="fixture-flight"><FlightChip/></section></main>}`);
     const p=await port(),site=await port(),web=await port(),debug=await port(),url=`http://127.0.0.1:${p}`,origin=`http://127.0.0.1:${web}`;
     server=spawn(backend,['--interface','127.0.0.1','--port',String(p),'--site-proxy-port',String(site),'--instance-name',instance,'--instance-secret',backendSecret,'--disable-beacon',path.join(tmp,'db.sqlite')],{cwd:app,stdio:'ignore'});
     await until(async()=>{try{return(await fetch(url+'/version')).ok}catch{return false}},'local backend');
@@ -186,6 +186,37 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     }
     console.log('Five concurrent notes races preserved one winner; exact replay was safe.');
     for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic reorder race',vaultSession:session});
+      const dayId=await client.mutation(anyApi.trips.addDay,{tripId,dayIndex:0,vaultSession:session});
+      const ids=[];for(const title of ['A','B','C'])ids.push(await client.mutation(anyApi.trips.addItem,{tripId,dayId,title,kind:'place',vaultSession:session}));
+      const choices=[[ids[2],ids[1],ids[0]],[ids[1],ids[0],ids[2]]];
+      const results=await Promise.allSettled(choices.map((orderedItemIds,j)=>(j?rival:client).mutation(anyApi.trips.reorderItems,{dayId,orderedItemIds,expectedOrderedItemIds:ids,vaultSession:session})));
+      assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+      const winner=results.findIndex(result=>result.status==='fulfilled');
+      assert.deepEqual((await client.query(anyApi.trips.getFull,{tripId,vaultSession:session})).items.map(item=>item._id),choices[winner]);
+      await client.mutation(anyApi.trips.reorderItems,{dayId,orderedItemIds:choices[winner],expectedOrderedItemIds:ids,vaultSession:session});
+      await assert.rejects(client.mutation(anyApi.trips.reorderItems,{dayId,orderedItemIds:choices[1-winner],expectedOrderedItemIds:ids,vaultSession:session}));
+      await assert.rejects(client.mutation(anyApi.trips.reorderItems,{dayId,orderedItemIds:[ids[0]],expectedOrderedItemIds:ids,vaultSession:session}));
+      await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
+    }
+    console.log('Five concurrent itinerary reorders preserved one winner and exact replay.');
+    for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic replace race',vaultSession:session});
+      const dayId=await client.mutation(anyApi.trips.addDay,{tripId,dayIndex:0,vaultSession:session});
+      const a=await client.mutation(anyApi.trips.addItem,{tripId,dayId,title:'A',kind:'place',vaultSession:session});
+      const b=await client.mutation(anyApi.trips.addItem,{tripId,dayId,title:'B',kind:'place',vaultSession:session});
+      const expectedItineraryVersion=await client.query(anyApi.trips.getItineraryVersion,{tripId,vaultSession:session});
+      const results=await Promise.allSettled([
+        client.mutation(anyApi.trips.reorderItems,{dayId,orderedItemIds:[b,a],expectedOrderedItemIds:[a,b],vaultSession:session}),
+        rival.mutation(anyApi.trips.replaceItinerary,{tripId,expectedItineraryVersion,days:[{dayIndex:0,items:[{title:'Replacement',kind:'place'}]}],vaultSession:session}),
+      ]);
+      assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+      const titles=(await client.query(anyApi.trips.getFull,{tripId,vaultSession:session})).items.map(item=>item.title);
+      assert.deepEqual(titles,results[0].status==='fulfilled'?['B','A']:['Replacement']);
+      await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
+    }
+    console.log('Five concurrent reorder/replacement races preserved one winner.');
+    for (let i=0;i<5;i++) {
       const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic budget race',vaultSession:session});
       const results=await Promise.allSettled([
         client.mutation(anyApi.trips.update,{tripId,patch:{budgetGbp:100},expectedBudgetRevision:0,vaultSession:session}),
@@ -236,11 +267,12 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       const other=await client.mutation(anyApi.trips.create,{title:'Synthetic other trip',vaultSession:session});
       const dayId=await client.mutation(anyApi.trips.addDay,{tripId,dayIndex:0,vaultSession:session});
       await assert.rejects(client.mutation(anyApi.trips.addItem,{tripId:other,dayId,title:'Wrong trip',kind:'place',vaultSession:session}));
+      const expectedItineraryVersion=await client.query(anyApi.trips.getItineraryVersion,{tripId,vaultSession:session});
       const results=await Promise.allSettled([
         client.mutation(anyApi.trips.remove,{tripId,vaultSession:session}),
         rival.mutation(anyApi.trips.addDay,{tripId,dayIndex:1,vaultSession:session}),
         client.mutation(anyApi.trips.addItem,{tripId,dayId,title:'Race item',kind:'place',vaultSession:session}),
-        rival.mutation(anyApi.trips.replaceItinerary,{tripId,days:[{dayIndex:0,items:[{title:'Replacement',kind:'place'}]}],vaultSession:session}),
+        rival.mutation(anyApi.trips.replaceItinerary,{tripId,expectedItineraryVersion,days:[{dayIndex:0,items:[{title:'Replacement',kind:'place'}]}],vaultSession:session}),
         client.mutation(anyApi.tripExtras.addLeg,{tripId,city:'Race city',vaultSession:session}),
         rival.mutation(anyApi.tripExtras.addFlight,{tripId,segments:[],vaultSession:session}),
         client.mutation(anyApi.tripExtras.saveStay,{tripId,name:'Race stay',vaultSession:session}),
@@ -252,6 +284,10 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       await client.mutation(anyApi.trips.remove,{tripId:other,vaultSession:session});
     }
     console.log('Five concurrent deletion/child-write races left no orphan trip rows.');
+    const browserItineraryTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic itinerary trip',vaultSession:session});
+    const browserItineraryDay=await client.mutation(anyApi.trips.addDay,{tripId:browserItineraryTrip,dayIndex:0,vaultSession:session});
+    const browserItineraryIds=[];
+    for(const [title,tag] of [['Visible A','restaurants'],['Hidden nature','nature'],['Visible B','restaurants']]) browserItineraryIds.push(await client.mutation(anyApi.trips.addItem,{tripId:browserItineraryTrip,dayId:browserItineraryDay,title,kind:'place',tags:[tag],vaultSession:session}));
     const browserBudgetTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic budget trip',budgetGbp:100,vaultSession:session});
     const browserChecklistTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic checklist trip',vaultSession:session});
     const browserNotesTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic notes trip',vaultSession:session});
@@ -405,6 +441,33 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     catch (error) { console.error('Flight fixture state:', await first.eval(`document.querySelector('#fixture-flight').innerText`)); throw error; }
     assert.equal(await first.eval(`document.querySelector('#fixture-flight input').value`),'BA432');
     console.log('Actual flight lookup used the authenticated route with no provider key or external call.');
+    await until(async()=>await first.eval(`document.querySelectorAll('#fixture-itinerary button[aria-label="drag to reorder"]:not(:disabled)').length===2`)&&await second.eval(`document.querySelectorAll('#fixture-itinerary button[aria-label="drag to reorder"]:not(:disabled)').length===2`),'filtered itinerary controls ready',300);
+    await first.send('Page.bringToFront');
+    await first.eval(`document.querySelector('#fixture-itinerary').scrollIntoView({block:'center'})`);
+    const dragBoxes=await first.eval(`Array.from(document.querySelectorAll('#fixture-itinerary button[aria-label="drag to reorder"]')).map(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})`);
+    await intercept('Response');
+    await first.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:dragBoxes[1].x,y:dragBoxes[1].y});
+    await first.send('Input.dispatchMouseEvent',{type:'mousePressed',x:dragBoxes[1].x,y:dragBoxes[1].y,button:'left',buttons:1,clickCount:1});
+    await first.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:dragBoxes[1].x,y:dragBoxes[1].y-10,button:'left',buttons:1});
+    await delay(200);
+    for (const fraction of [0.35,0.65,1]) {
+      await first.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:dragBoxes[1].x+(dragBoxes[0].x-dragBoxes[1].x)*fraction,y:dragBoxes[1].y+(dragBoxes[0].y-dragBoxes[1].y)*fraction,button:'left',buttons:1});
+      await delay(100);
+    }
+    await first.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:dragBoxes[0].x,y:dragBoxes[0].y,button:'left',buttons:0,clickCount:1});
+    await endIntercept('lost itinerary reorder response injected');
+    await until(()=>first.eval(`document.querySelector('#fixture-itinerary').innerText.includes('could not be confirmed')`),'itinerary reorder uncertainty shown',300);
+    const moved=(await client.query(anyApi.trips.getFull,{tripId:browserItineraryTrip,vaultSession:session})).items.map(item=>item._id);
+    assert.deepEqual(moved,[browserItineraryIds[2],browserItineraryIds[1],browserItineraryIds[0]]);
+    await until(()=>first.eval(`[...document.querySelectorAll('#fixture-itinerary button')].some(button=>button.textContent.includes('Retry the same reorder')&&!button.disabled)`),'itinerary retry enabled',300);
+    // dnd-kit removes its click suppressor on a timer after pointer release.
+    await delay(1200);
+    await first.eval(`[...document.querySelectorAll('#fixture-itinerary button')].find(button=>button.textContent.includes('Retry the same reorder')).click()`);
+    await until(()=>second.eval(`Array.from(document.querySelectorAll('#fixture-itinerary li')).map(e=>e.innerText).join('|').includes('Visible B')&&document.querySelector('#fixture-itinerary li')?.innerText.includes('Visible B')`),'filtered itinerary reaches second tab',300);
+    assert.deepEqual((await client.query(anyApi.trips.getFull,{tripId:browserItineraryTrip,vaultSession:session})).items.map(item=>item._id),moved);
+    try { await until(()=>first.eval(`!document.querySelector('#fixture-itinerary').innerText.includes('could not be confirmed')&&!document.querySelector('#fixture-itinerary').innerText.includes('Updating itinerary')&&document.querySelectorAll('#fixture-itinerary button[aria-label="drag to reorder"]:not(:disabled)').length===2`),'itinerary retry settled',300); }
+    catch (error) { console.error('Synthetic itinerary retry diagnostic:', JSON.stringify({ first:await first.eval(`({text:document.querySelector('#fixture-itinerary')?.innerText,buttons:[...document.querySelectorAll('#fixture-itinerary button')].map(b=>({label:b.getAttribute('aria-label'),disabled:b.disabled,text:b.innerText}))})`), saved:(await client.query(anyApi.trips.getFull,{tripId:browserItineraryTrip,vaultSession:session})).items.map(item=>item.title) })); throw error; }
+    console.log('Actual filtered itinerary drag preserved hidden items and safely retried a lost response.');
     await until(async()=>await first.eval(`!!document.querySelector('#fixture-budget input[aria-label="budget amount"]:not(:disabled)')`)&&await second.eval(`!!document.querySelector('#fixture-budget input[aria-label="budget amount"]:not(:disabled)')`),'budget controls authenticated',300);
     const budgetDrag=async value=>first.eval(`(()=>{const e=document.querySelector('#fixture-budget input[aria-label="budget amount"]');e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     const budgetRelease=async()=>first.eval(`document.querySelector('#fixture-budget input[aria-label="budget amount"]').dispatchEvent(new PointerEvent('pointerup',{bubbles:true}))`);
@@ -416,7 +479,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await until(()=>first.eval(`document.querySelector('#fixture-budget').innerText.includes('Budget changed elsewhere')`),'stale budget conflict',300);
     await until(()=>first.eval(`[...document.querySelectorAll('#fixture-budget button')].some(b=>b.textContent.includes('Apply my draft')&&!b.disabled)`),'budget rebase ready',300);
     await first.eval(`[...document.querySelectorAll('#fixture-budget button')].find(b=>b.textContent.includes('Apply my draft')).click()`);
-    await until(()=>second.eval(`document.querySelector('#fixture-budget input[aria-label="budget amount"]')?.value==='300'`),'rebased budget reaches second tab',300);
+    try { await until(()=>second.eval(`document.querySelector('#fixture-budget input[aria-label="budget amount"]')?.value==='300'`),'rebased budget reaches second tab',300); } catch (error) { console.error('Synthetic budget diagnostic:', JSON.stringify({ first:await first.eval(`({text:document.querySelector('#fixture-budget')?.innerText,value:document.querySelector('#fixture-budget input')?.value})`), second:await second.eval(`({text:document.querySelector('#fixture-budget')?.innerText,value:document.querySelector('#fixture-budget input')?.value})`), saved:await client.query(anyApi.trips.getBudget,{tripId:browserBudgetTrip,vaultSession:session}) })); throw error; }
     await until(()=>first.eval(`!!document.querySelector('#fixture-budget input[aria-label="budget amount"]:not(:disabled)')`),'budget refreshed after conflict',300);
     await budgetDrag('400'); await intercept('Response'); await budgetRelease(); await endIntercept('lost budget response injected');
     await until(()=>first.eval(`document.querySelector('#fixture-budget').innerText.includes('could not be confirmed')`),'budget response loss shown',300);
@@ -674,7 +737,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await client.mutation(anyApi.wealth.upsertAsset,{category:'stocks',label:'Synthetic private wealth',lastValueGBP:123456.78,vaultSession:session});
     await until(async()=>await first.eval(`!!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')`)&&await second.eval(`!!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')`),'wealth data visible in both tabs',300);
     await first.eval(`document.getElementById('fixture-logout').click()`);
-    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')&&!document.querySelector('textarea[placeholder^="Reservations"]')&&!document.querySelector('#fixture-flight input')&&!document.querySelector('#fixture-budget input')`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')&&!document.querySelector('textarea[placeholder^="Reservations"]')&&!document.querySelector('#fixture-flight input')&&!document.querySelector('#fixture-budget input')`),'both tabs lock',30);
+    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')&&!document.querySelector('textarea[placeholder^="Reservations"]')&&!document.querySelector('#fixture-flight input')&&!document.querySelector('#fixture-budget input')&&!document.querySelector('#fixture-itinerary li')`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=5&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')&&!document.body.innerText.includes('12,345')&&!document.body.innerText.includes('Synthetic protected todo')&&!document.querySelector('button[aria-label="Edit Synthetic private wealth value"]')&&!document.querySelector('textarea[placeholder^="Reservations"]')&&!document.querySelector('#fixture-flight input')&&!document.querySelector('#fixture-budget input')&&!document.querySelector('#fixture-itinerary li')`),'both tabs lock',30);
     await first.eval(`document.querySelector('input[placeholder="Search..."]').focus()`);
     await until(()=>first.eval(`!document.body.innerText.includes('Synthetic protected project')&&!document.body.innerText.includes('Synthetic protected todo')&&document.body.innerText.includes('Upcoming events unavailable')`),'search and command clear on logout',300);
     await first.send('Network.setCookie',{name:'project-hub-vault-session',value:session,domain:'127.0.0.1',path:'/api/vault',httpOnly:true,expires});

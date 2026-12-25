@@ -186,7 +186,7 @@ describe("travel provider action authorization", () => {
     const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
     await c.run(async (ctx) => ctx.db.insert("secrets", { service: "anthropic", keyName: "ANTHROPIC_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));
     const fetch = vi.fn(async () => {
-      await c.mutation(api.trips.replaceItinerary, { tripId, vaultSession, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Concurrent edit" }] }] });
+      await c.mutation(api.trips.replaceItinerary, { tripId, vaultSession, expectedItineraryVersion: (await c.query(api.trips.getItineraryVersion, { tripId, vaultSession }))!, days: [{ dayIndex: 0, items: [{ kind: "place", title: "Concurrent edit" }] }] });
       return Response.json({ content: [{ type: "tool_use", name: "emit_itinerary", input: { destCity: "Fixture", days: [{ dayIndex: 0, items: [{ kind: "place", title: "Generated plan" }] }] } }] });
     });
     vi.stubGlobal("fetch", fetch);

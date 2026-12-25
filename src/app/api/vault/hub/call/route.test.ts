@@ -20,6 +20,20 @@ function request(value: unknown, session?: string, origin = "https://hub.example
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); fake.mutation.mockReset().mockResolvedValue("fixture-id"); fake.action.mockReset().mockResolvedValue(null); });
 
 describe("authenticated Hub operation transport", () => {
+  it("returns a successful JSON null for a mutation with no return value", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210");
+    fake.mutation.mockResolvedValueOnce(undefined);
+    const response = await POST(request({ kind: "mutation", name: "trips:reorderItems", args: {} }, createVaultSession()));
+    expect(response.status).toBe(200); expect(await response.json()).toEqual({ result: null });
+  });
+  it("returns a successful JSON null for an action with no return value", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210");
+    fake.action.mockResolvedValueOnce(undefined);
+    const response = await POST(request({ kind: "action", name: "travelActions:flightStatus", args: {} }, createVaultSession()));
+    expect(response.status).toBe(200); expect(await response.json()).toEqual({ result: null });
+  });
   it("reports only a recognized revision conflict as confirmed, without exposing error details", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210");
@@ -33,7 +47,7 @@ describe("authenticated Hub operation transport", () => {
     const trip = await POST(request({ kind: "mutation", name: "trips:update", args: { tripId: "fixture", patch: { notes: "Draft" }, expectedNotesRevision: 0 } }, session));
     expect(trip.status).toBe(409);
     expect(await trip.json()).toEqual({ code: "HUB_REVISION_CONFLICT", error: "This item changed elsewhere. Review the current item before trying again." });
-    for (const name of ["tripExtras:addTodo", "tripExtras:toggleTodo", "tripExtras:removeTodo", "tripExtras:reorderTodos"]) {
+    for (const name of ["trips:reorderItems", "tripExtras:addTodo", "tripExtras:toggleTodo", "tripExtras:removeTodo", "tripExtras:reorderTodos"]) {
       fake.mutation.mockRejectedValueOnce(new ConvexError({ code: "HUB_REVISION_CONFLICT", secret: "must-not-leak" }));
       const response = await POST(request({ kind: "mutation", name, args: {} }, session));
       expect(response.status).toBe(409);

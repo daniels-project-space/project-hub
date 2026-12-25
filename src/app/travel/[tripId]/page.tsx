@@ -47,7 +47,6 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id, Doc } from "../../../../convex/_generated/dataModel";
 import { Card } from "@/components/ui/card";
 import {
-  ItineraryTimeline,
   type TripItem,
   type TripDay,
 } from "@/components/travel/itinerary-timeline";
@@ -62,6 +61,7 @@ import type {
 import { findAirport } from "@/lib/travel/airports";
 import { decodePolyline } from "@/lib/travel/polyline";
 import { BudgetControl, nightsBetween } from "@/components/travel/budget-control";
+import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
 
 // SSR SAFETY: trip-globe (react-globe.gl → three) touches window at import time.
 // The ONLY entry point is this dynamic import with ssr:false, so the module is
@@ -525,7 +525,6 @@ function PlanningPane({
   tripId: Id<"trips">;
 }) {
   const { trip, days, items } = full;
-  const reorderItems = useMutation(api.trips.reorderItems);
   const setItemStatus = useMutation(api.trips.setItemStatus);
   const removeItem = useMutation(api.trips.removeItem);
   const addItem = useMutation(api.trips.addItem);
@@ -546,12 +545,11 @@ function PlanningPane({
         <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.18em] text-paper-faint">
           Itinerary
         </p>
-        <ItineraryTimeline
+        <GuardedItineraryTimeline
           days={days as TripDay[]}
           items={items as TripItem[]}
-          onReorder={(dayId, ordered) =>
-            void reorderItems({ dayId, orderedItemIds: ordered })
-          }
+          key={tripId}
+          tripId={tripId}
           onSetStatus={(itemId, status) =>
             void setItemStatus({ itemId, status })
           }

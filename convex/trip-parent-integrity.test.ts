@@ -18,11 +18,12 @@ it("rejects all child creation entry paths after their parent trip is deleted", 
   const c = convexTest(schema, modules);
   const tripId = await c.mutation(api.trips.create, { title: "Deleted trip", vaultToken });
   const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultToken });
+  const expectedItineraryVersion = (await c.query(api.trips.getItineraryVersion, { tripId, vaultToken }))!;
   await c.mutation(api.trips.remove, { tripId, vaultToken });
   const calls = [
     [api.trips.addDay, { tripId, dayIndex: 1, vaultToken }],
     [api.trips.addItem, { tripId, dayId, title: "Item", kind: "place", vaultToken }],
-    [api.trips.replaceItinerary, { tripId, days: [{ dayIndex: 0, items: [{ title: "Item", kind: "place" }] }], vaultToken }],
+    [api.trips.replaceItinerary, { tripId, expectedItineraryVersion, days: [{ dayIndex: 0, items: [{ title: "Item", kind: "place" }] }], vaultToken }],
     [api.trips.saveToCalendar, { tripId, vaultToken }],
     [api.tripExtras.addLeg, { tripId, city: "City", vaultToken }],
     [api.tripExtras.addFlight, { tripId, segments: [], vaultToken }],

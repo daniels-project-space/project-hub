@@ -150,6 +150,11 @@ export const getBudget = query({
   },
 });
 
+/** Stable order shared by the read model and guarded reorder mutation. */
+function compareItemOrder(a: Doc<"tripItems">, b: Doc<"tripItems">): number {
+  return a.sortOrder - b.sortOrder || a._creationTime - b._creationTime || a._id.localeCompare(b._id);
+}
+
 /** Full reactive view of one trip: the trip plus its days (sorted by dayIndex)
  *  and items (sorted by dayId then sortOrder). Drives the live widget UI.
  *  Returns null when the trip doesn't exist. */
@@ -180,7 +185,7 @@ async function readTripFull(ctx: QueryCtx, tripId: Id<"trips">): Promise<{
       const da = dayOrder.get(a.dayId) ?? Number.MAX_SAFE_INTEGER;
       const db = dayOrder.get(b.dayId) ?? Number.MAX_SAFE_INTEGER;
       if (da !== db) return da - db;
-      return a.sortOrder - b.sortOrder;
+      return compareItemOrder(a, b);
     });
 
     return { trip, days, items };
@@ -391,6 +396,7 @@ export const updateItem = mutation({
   args: { ...hubCredentials, itemId: v.id("tripItems"), patch: itemPatchValidator },
   handler: async (ctx, { itemId, patch, vaultToken, vaultSession }): Promise<Id<"tripItems">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    if (patch.sortOrder !== undefined) throw new Error("Use the guarded itinerary reorder operation.");
     return await updateTripItem(ctx, itemId, patch);
   },
 });
@@ -424,20 +430,25 @@ export const removeItem = mutation({
   },
 });
 
-/** Rewrite sortOrder 0..n for a day from an explicit ordered id list. Ids not
- *  belonging to the day are ignored. */
+/** Compare the full observed day order before applying a complete permutation. */
 export const reorderItems = mutation({
-  args: { ...hubCredentials, dayId: v.id("tripDays"), orderedItemIds: v.array(v.id("tripItems")) },
-  handler: async (ctx, { dayId, orderedItemIds , vaultToken, vaultSession }): Promise<void> => {
+  args: { ...hubCredentials, dayId: v.id("tripDays"), orderedItemIds: v.array(v.id("tripItems")), expectedOrderedItemIds: v.optional(v.array(v.id("tripItems"))) },
+  handler: async (ctx, { dayId, orderedItemIds, expectedOrderedItemIds, vaultToken, vaultSession }): Promise<void> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    let order = 0;
-    for (const id of orderedItemIds) {
-      const item = await ctx.db.get(id);
-      if (item && item.dayId === dayId) {
-        await ctx.db.patch(id, { sortOrder: order });
-        order += 1;
-      }
-    }
+    const day = await ctx.db.get(dayId);
+    if (!day) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    await requireTrip(ctx, day.tripId);
+    const items = await ctx.db.query("tripItems").withIndex("by_day", q => q.eq("dayId", dayId)).collect();
+    if (items.some(item => item.tripId !== day.tripId)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const current = items.sort(compareItemOrder).map(item => item._id);
+    const currentSet = new Set(current);
+    const valid = (ids: Id<"tripItems">[] | undefined) => !!ids && ids.length === current.length && new Set(ids).size === current.length && ids.every(id => currentSet.has(id));
+    if (!valid(expectedOrderedItemIds) || !valid(orderedItemIds)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    const same = (left: Id<"tripItems">[], right: Id<"tripItems">[]) => left.every((id, i) => id === right[i]);
+    // A replay of the exact resulting order is harmless even after a lost response.
+    if (same(current, orderedItemIds)) return;
+    if (!same(current, expectedOrderedItemIds!)) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    for (let order = 0; order < orderedItemIds.length; order++) await ctx.db.patch(orderedItemIds[order], { sortOrder: order });
   },
 });
 
@@ -596,9 +607,12 @@ async function writeItinerary(ctx: MutationCtx, tripId: Id<"trips">, days: Plann
 }
 
 export const replaceItinerary = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), days: plannedDaysValidator },
-  handler: async (ctx, { tripId, days, vaultToken, vaultSession }) => {
+  args: { ...hubCredentials, tripId: v.id("trips"), days: plannedDaysValidator, expectedItineraryVersion: v.optional(v.string()) },
+  handler: async (ctx, { tripId, days, expectedItineraryVersion, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    if (!expectedItineraryVersion || !/^[a-f0-9]{64}$/.test(expectedItineraryVersion) || await itineraryVersion(ctx, tripId) !== expectedItineraryVersion) {
+      throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    }
     return await writeItinerary(ctx, tripId, days);
   },
 });
@@ -614,6 +628,22 @@ async function plannerSnapshot(ctx: QueryCtx, tripId: Id<"trips">): Promise<stri
   items.sort((a, b) => a._id.localeCompare(b._id));
   return JSON.stringify({ trip, days, items });
 }
+
+async function itineraryVersion(ctx: QueryCtx, tripId: Id<"trips">): Promise<string | null> {
+  const snapshot = await plannerSnapshot(ctx, tripId);
+  if (snapshot === null) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** An opaque version of the trip and its itinerary for safe whole-plan replacement. */
+export const getItineraryVersion = query({
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    return await itineraryVersion(ctx, tripId);
+  },
+});
 
 const plannerIdentityArgs = { operationId: v.string(), requestFingerprint: v.string(), tripId: v.optional(v.id("trips")) };
 

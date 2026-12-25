@@ -13,7 +13,7 @@
  * reactive getFull query re-renders after each write.
  */
 
-import { useState } from "react";
+import { useRef } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -26,7 +26,6 @@ import {
   SortableContext,
   verticalListSortingStrategy,
   useSortable,
-  arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -47,6 +46,7 @@ import {
 } from "lucide-react";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { itemMatchesCategories } from "@/lib/travel/categories";
+import { reorderVisibleItems } from "@/lib/travel/reorder-visible-items";
 
 // Trip item kinds (from the planner schema) → icon + map marker kind.
 const KIND_ICON: Record<string, LucideIcon> = {
@@ -87,13 +87,14 @@ export interface TripDay {
   summary?: string;
 }
 
-interface TimelineProps {
+export interface TimelineProps {
   days: TripDay[];
   items: TripItem[];
-  onReorder: (dayId: Id<"tripDays">, orderedItemIds: Id<"tripItems">[]) => void;
+  onReorder: (dayId: Id<"tripDays">, orderedItemIds: Id<"tripItems">[], expectedOrderedItemIds: Id<"tripItems">[]) => void;
   onSetStatus: (itemId: Id<"tripItems">, status: ItemStatus) => void;
   onRemoveItem: (itemId: Id<"tripItems">) => void;
   onAddItem: (dayId: Id<"tripDays">) => void;
+  reorderDisabled?: boolean;
   /** Enabled interest-category slugs. Empty/undefined → show all (no filter). */
   enabledCategories?: string[];
 }
@@ -147,13 +148,15 @@ function SortableItem({
   item,
   onSetStatus,
   onRemoveItem,
+  reorderDisabled,
 }: {
   item: TripItem;
   onSetStatus: TimelineProps["onSetStatus"];
   onRemoveItem: TimelineProps["onRemoveItem"];
+  reorderDisabled?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: item._id });
+    useSortable({ id: item._id, disabled: reorderDisabled });
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -173,6 +176,7 @@ function SortableItem({
     >
       <button
         type="button"
+        disabled={reorderDisabled}
         aria-label="drag to reorder"
         className="shrink-0 cursor-grab touch-none text-paper-faint/60 hover:text-paper-faint active:cursor-grabbing"
         {...attributes}
@@ -241,6 +245,8 @@ function SortableItem({
 function DayCard({
   day,
   items,
+  allItems,
+  reorderDisabled,
   onReorder,
   onSetStatus,
   onRemoveItem,
@@ -248,20 +254,18 @@ function DayCard({
 }: {
   day: TripDay;
   items: TripItem[];
+  allItems: TripItem[];
 } & Omit<TimelineProps, "days" | "items">) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   );
 
+  const dragStart = useRef<{ all: Id<"tripItems">[]; visible: Id<"tripItems">[] } | null>(null);
   const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const ids = items.map((it) => it._id);
-    const oldIdx = ids.indexOf(active.id as Id<"tripItems">);
-    const newIdx = ids.indexOf(over.id as Id<"tripItems">);
-    if (oldIdx < 0 || newIdx < 0) return;
-    const next = arrayMove(ids, oldIdx, newIdx);
-    onReorder(day._id, next);
+    const captured = dragStart.current; dragStart.current = null;
+    if (!captured || !event.over) return;
+    const next = reorderVisibleItems(captured.all, captured.visible, event.active.id as Id<"tripItems">, event.over.id as Id<"tripItems">);
+    if (next) onReorder(day._id, next, captured.all);
   };
 
   const dayTotal = items.reduce((s, it) => s + (it.priceGbp ?? 0), 0);
@@ -296,6 +300,8 @@ function DayCard({
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
+        onDragStart={() => { dragStart.current = { all: allItems.map(item => item._id), visible: items.map(item => item._id) }; }}
+        onDragCancel={() => { dragStart.current = null; }}
         onDragEnd={handleDragEnd}
       >
         <SortableContext
@@ -307,6 +313,7 @@ function DayCard({
               <SortableItem
                 key={it._id}
                 item={it}
+                reorderDisabled={reorderDisabled}
                 onSetStatus={onSetStatus}
                 onRemoveItem={onRemoveItem}
               />
@@ -334,6 +341,7 @@ export function ItineraryTimeline({
   onRemoveItem,
   onAddItem,
   enabledCategories,
+  reorderDisabled,
 }: TimelineProps) {
   // Category filter (Stage 1): when a non-empty enabled set is provided, show
   // only items whose category tag is enabled; items with no category tag always
@@ -343,6 +351,8 @@ export function ItineraryTimeline({
       ? items.filter((it) => itemMatchesCategories(it.tags, enabledCategories))
       : items;
 
+  const allByDay = new Map<string, TripItem[]>();
+  for (const it of items) { const arr = allByDay.get(it.dayId) ?? []; arr.push(it); allByDay.set(it.dayId, arr); }
   const byDay = new Map<string, TripItem[]>();
   for (const it of visible) {
     const arr = byDay.get(it.dayId) ?? [];
@@ -365,6 +375,8 @@ export function ItineraryTimeline({
           key={day._id}
           day={day}
           items={byDay.get(day._id) ?? []}
+          allItems={allByDay.get(day._id) ?? []}
+          reorderDisabled={reorderDisabled}
           onReorder={onReorder}
           onSetStatus={onSetStatus}
           onRemoveItem={onRemoveItem}

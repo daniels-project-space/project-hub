@@ -195,14 +195,16 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       const raceTrip = await client.mutation(anyApi.trips.create, { title: `Race ${i}`, vaultSession });
       const draftId = await client.action(anyApi.plannerFixture.make, { tripId: raceTrip });
       await assert.rejects(client.mutation(anyApi.trips.applyPlannerDraft, { draftId }), /Vault authentication required/);
-      await Promise.all([
+      const expectedItineraryVersion = await client.query(anyApi.trips.getItineraryVersion, { tripId: raceTrip, vaultSession });
+      const races = await Promise.allSettled([
         client.mutation(anyApi.trips.applyPlannerDraft, { draftId, vaultSession }),
-        client.mutation(anyApi.trips.replaceItinerary, { tripId: raceTrip, vaultSession, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Owner edit' }] }] }),
+        client.mutation(anyApi.trips.replaceItinerary, { tripId: raceTrip, vaultSession, expectedItineraryVersion, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Owner edit' }] }] }),
       ]);
+      assert.equal(races[0].status, 'fulfilled');
       const raceResult = await client.query(anyApi.trips.getFull, { tripId: raceTrip, vaultSession });
-      assert.deepEqual(raceResult.items.map(item => item.title), ['Owner edit']);
       const drafts = await client.query(anyApi.trips.listPlannerDrafts, { tripId: raceTrip, vaultSession });
-      assert.ok(['applied', 'conflict'].includes(drafts[0].state));
+      if (races[1].status === 'fulfilled') { assert.deepEqual(raceResult.items.map(item => item.title), ['Owner edit']); assert.equal(drafts[0].state, 'conflict'); }
+      else { assert.deepEqual(raceResult.items.map(item => item.title), ['Generated']); assert.equal(drafts[0].state, 'applied'); }
       assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId: raceTrip }), drafts[0].state === 'applied' ? ['travelActions.js:enrichTripPlacesInternal'] : []);
       assert.equal(drafts[0].days[0].items[0].title, 'Generated');
     }
@@ -219,7 +221,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,city:'Fixture',vaultSession});
     const flightId = await client.mutation(anyApi.tripExtras.addFlight,{tripId:trip,segments:[],vaultSession});
     const stayId = await client.mutation(anyApi.tripExtras.saveStay,{tripId:trip,name:'Fixture',vaultSession});
-    for (const [fn,args] of [[anyApi.trips.list,{}],[anyApi.trips.getBudget,{tripId:trip}],[anyApi.trips.getFull,{tripId:trip}],[anyApi.tripExtras.listTodos,{tripId:trip}],[anyApi.tripExtras.getTodosState,{tripId:trip}],[anyApi.tripExtras.listLegs,{tripId:trip}],[anyApi.tripExtras.listFlights,{tripId:trip}],[anyApi.tripExtras.listStays,{tripId:trip}],[anyApi.travelCache.getCachedStays,{city:'Fixture',checkIn:'2030-01-01',checkOut:'2030-01-02'}]]) {
+    for (const [fn,args] of [[anyApi.trips.list,{}],[anyApi.trips.getBudget,{tripId:trip}],[anyApi.trips.getItineraryVersion,{tripId:trip}],[anyApi.trips.getFull,{tripId:trip}],[anyApi.tripExtras.listTodos,{tripId:trip}],[anyApi.tripExtras.getTodosState,{tripId:trip}],[anyApi.tripExtras.listLegs,{tripId:trip}],[anyApi.tripExtras.listFlights,{tripId:trip}],[anyApi.tripExtras.listStays,{tripId:trip}],[anyApi.travelCache.getCachedStays,{city:'Fixture',checkIn:'2030-01-01',checkOut:'2030-01-02'}]]) {
       await assert.rejects(client.query(fn,args), /Vault authentication required/);
     }
     for (const [fn,args] of [

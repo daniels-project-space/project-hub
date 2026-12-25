@@ -45,12 +45,12 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { WidgetSlot } from "../widget-slot";
 import { BudgetControl, nightsBetween } from "@/components/travel/budget-control";
+import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
 import { Badge } from "@/components/ui/badge";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { TripMap, type TripMarker } from "@/components/travel/trip-map";
 import {
-  ItineraryTimeline,
   kindToMarker,
   type TripItem,
   type TripDay,
@@ -564,7 +564,6 @@ export function TravelWidget() {
   const setActive = useMutation(api.trips.setActive);
   const addItem = useMutation(api.trips.addItem);
   const removeItem = useMutation(api.trips.removeItem);
-  const reorderItems = useMutation(api.trips.reorderItems);
   const setItemStatus = useMutation(api.trips.setItemStatus);
 
   // Local override of which trip is shown; null → derive from data.
@@ -890,19 +889,18 @@ export function TravelWidget() {
                 <MapLegend />
               </div>
               <div className="max-h-72 overflow-auto pr-1">
-                <ItineraryTimeline
+                {trip ? <GuardedItineraryTimeline
                   days={days}
                   items={items}
                   enabledCategories={enabledCategories}
-                  onReorder={(dayId, ordered) =>
-                    void reorderItems({ dayId, orderedItemIds: ordered })
-                  }
+                  key={trip._id}
+                  tripId={trip._id}
                   onSetStatus={(itemId, status) =>
                     void setItemStatus({ itemId, status })
                   }
                   onRemoveItem={(itemId) => void removeItem({ itemId })}
                   onAddItem={handleAddItem}
-                />
+                /> : <p className="text-[12px] text-paper-faint">Select a trip to view its itinerary.</p>}
               </div>
             </div>
 
