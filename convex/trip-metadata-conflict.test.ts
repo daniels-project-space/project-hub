@@ -31,7 +31,7 @@ it("keeps metadata, notes and budget revisions independent and checks mixed patc
 });
 it("invalidates an observed metadata revision when active selection changes", async () => {
   const { c, vaultSession, tripId } = await fixture();
-  await c.mutation(api.trips.setActive, { tripId, vaultSession });
+  await c.mutation(api.trips.setActive, { tripId, expectedSelectionRevision: 0, vaultSession });
   await expect(c.mutation(api.trips.update, { tripId, patch: { title: "Stale" }, expectedMetadataRevision: 0, vaultSession })).rejects.toThrow();
   expect((await c.query(api.trips.getFull, { tripId, vaultSession }))!.trip).toMatchObject({ active: true, metadataRevision: 1 });
 });

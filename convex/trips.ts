@@ -9,6 +9,40 @@ import { requireTrip, requireTripDay } from "./lib/tripIntegrity";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
+async function selectionState(ctx: QueryCtx | MutationCtx) {
+  const row = await ctx.db.query("tripSelection").withIndex("by_key", q => q.eq("key", "active")).unique();
+  const revision = row?.revision ?? 0;
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+  return { row, revision };
+}
+
+async function advanceSelection(ctx: MutationCtx, state: Awaited<ReturnType<typeof selectionState>>) {
+  if (state.row) await ctx.db.patch(state.row._id, { revision: state.revision + 1 });
+  else await ctx.db.insert("tripSelection", { key: "active", revision: state.revision + 1 });
+}
+
+async function activateTrip(ctx: MutationCtx, tripId: Id<"trips">, expected: number | undefined) {
+  const state = await selectionState(ctx);
+  const actives = await ctx.db.query("trips").withIndex("by_active", q => q.eq("active", true)).collect();
+  const target = await ctx.db.get(tripId);
+  if (!target || !Number.isSafeInteger(expected) || expected! < 0) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+  const alreadySelected = actives.length === 1 && actives[0]._id === tripId;
+  if (state.revision !== expected) {
+    if (state.revision === expected! + 1 && alreadySelected) return tripId;
+    throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+  }
+  if (alreadySelected) return tripId;
+  const bump = (trip: Doc<"trips">) => {
+    const revision = trip.metadataRevision ?? 0;
+    if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    return revision + 1;
+  };
+  for (const trip of actives) if (trip._id !== tripId) await ctx.db.patch(trip._id, { active: false, metadataRevision: bump(trip) });
+  if (!target.active) await ctx.db.patch(tripId, { active: true, metadataRevision: bump(target) });
+  await advanceSelection(ctx, state);
+  return tripId;
+}
+
 /** Reject non-finite numeric inputs (NaN/Infinity) before they reach the DB.
  *  Mirrors the guard in convex/todos.ts / events.ts so callers get a clear
  *  error instead of a serialization 500. */
@@ -226,6 +260,7 @@ export const create = mutation({
   },
   handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"trips">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    if (args.active) throw new Error("Use the guarded active-trip selection after creating a trip");
     assertFinite("budgetGbp", args.budgetGbp);
     assertFinite("destLat", args.destLat);
     assertFinite("destLng", args.destLng);
@@ -238,6 +273,7 @@ export const update = mutation({
   args: { ...hubCredentials, tripId: v.id("trips"), patch: tripPatchValidator, expectedNotesRevision: v.optional(v.number()), expectedBudgetRevision: v.optional(v.number()), expectedMetadataRevision: v.optional(v.number()) },
   handler: async (ctx, { tripId, patch, expectedNotesRevision, expectedBudgetRevision, expectedMetadataRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    if (patch.active !== undefined) throw new Error("Use the guarded active-trip selection");
     assertFinite("budgetGbp", patch.budgetGbp);
     assertFinite("destLat", patch.destLat);
     assertFinite("destLng", patch.destLng);
@@ -301,6 +337,8 @@ export const remove = mutation({
   args: { ...hubCredentials, tripId: v.id("trips") },
   handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<void> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const trip = await ctx.db.get(tripId);
+    if (trip?.active) await advanceSelection(ctx, await selectionState(ctx));
     await deleteTripChildren(ctx, tripId);
     for (const table of [
       "tripTodos",
@@ -318,27 +356,20 @@ export const remove = mutation({
   },
 });
 
+export const getActiveSelection = query({
+  args: hubCredentials,
+  handler: async (ctx, { vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    return { revision: (await selectionState(ctx)).revision };
+  },
+});
+
 /** Mark one trip active, clearing active on all others. */
 export const setActive = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips") },
-  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<Id<"trips">> => {
+  args: { ...hubCredentials, tripId: v.id("trips"), expectedSelectionRevision: v.optional(v.number()) },
+  handler: async (ctx, { tripId, expectedSelectionRevision, vaultToken, vaultSession }): Promise<Id<"trips">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    const actives = await ctx.db
-      .query("trips")
-      .withIndex("by_active", (q) => q.eq("active", true))
-      .collect();
-    const target = await ctx.db.get(tripId);
-    if (!target) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
-    const bump = (trip: Doc<"trips">) => {
-      const revision = trip.metadataRevision ?? 0;
-      if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
-      return revision + 1;
-    };
-    for (const t of actives) {
-      if (t._id !== tripId) await ctx.db.patch(t._id, { active: false, metadataRevision: bump(t) });
-    }
-    if (!target.active) await ctx.db.patch(tripId, { active: true, metadataRevision: bump(target) });
-    return tripId;
+    return await activateTrip(ctx, tripId, expectedSelectionRevision);
   },
 });
 
@@ -765,7 +796,8 @@ export const beginPlannerDraft = internalMutation({
     const { operationId, requestFingerprint, tripId } = identity;
     const baseSnapshot = tripId ? await plannerSnapshot(ctx, tripId) : undefined;
     if (baseSnapshot === null) throw new Error("Trip not found");
-    const draftId = await ctx.db.insert("plannerDrafts", { operationId, requestFingerprint, kind: tripId ? "existing" : "new", tripId, baseSnapshot, state: "pending", createdAt: Date.now() });
+    const baseSelectionRevision = tripId ? undefined : (await selectionState(ctx)).revision;
+    const draftId = await ctx.db.insert("plannerDrafts", { operationId, requestFingerprint, kind: tripId ? "existing" : "new", tripId, baseSnapshot, baseSelectionRevision, state: "pending", createdAt: Date.now() });
     return { draftId, state: "pending" as const, tripId, claimed: true };
   },
 });
@@ -804,7 +836,13 @@ export const applyPlannerDraft = mutation({
     if (draft.state !== "ready" || !draft.days) throw new Error("Planner result is not ready");
     if (draft.kind === "new") {
       if (!draft.newTrip || draft.tripId) throw new Error("Invalid new-trip planner draft");
-      const tripId = await ctx.db.insert("trips", { ...draft.newTrip, createdAt: Date.now() });
+      if (draft.newTrip.active && (draft.baseSelectionRevision === undefined || (await selectionState(ctx)).revision !== draft.baseSelectionRevision)) {
+        await ctx.db.patch(draftId, { state: "conflict" });
+        return { applied: false, tripId: undefined };
+      }
+      const { active, ...newTrip } = draft.newTrip;
+      const tripId = await ctx.db.insert("trips", { ...newTrip, createdAt: Date.now() });
+      if (active) await activateTrip(ctx, tripId, draft.baseSelectionRevision);
       await writeItinerary(ctx, tripId, draft.days as PlannedDays);
       await ctx.db.patch(draftId, { state: "applied", tripId });
       await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, { tripId });
@@ -837,7 +875,7 @@ export const listNewPlannerDrafts = query({
   args: hubCredentials,
   handler: async (ctx, { vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
-    const drafts = await Promise.all((["pending", "ready", "applied"] as const).map(state =>
+    const drafts = await Promise.all((["pending", "ready", "applied", "conflict"] as const).map(state =>
       ctx.db.query("plannerDrafts").withIndex("by_kind_state", q => q.eq("kind", "new").eq("state", state)).order("desc").take(50),
     ));
     return drafts.flat().sort((a, b) => b._creationTime - a._creationTime).slice(0, 50).map(({ _id, _creationTime, operationId, tripId, state, days, newTrip, createdAt }) => ({

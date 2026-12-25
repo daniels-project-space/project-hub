@@ -291,8 +291,9 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       await client.mutation(anyApi.trips.remove,{tripId:other,vaultSession:session});
     }
     console.log('Five concurrent deletion/child-write races left no orphan trip rows.');
-    const browserWidgetTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic widget trip',active:true,vaultSession:session});
-    await client.mutation(anyApi.trips.update,{tripId:browserWidgetTrip,patch:{mode:'planner'},expectedMetadataRevision:0,vaultSession:session});
+    const browserWidgetTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic widget trip',vaultSession:session});
+    await client.mutation(anyApi.trips.setActive,{tripId:browserWidgetTrip,expectedSelectionRevision:0,vaultSession:session});
+    await client.mutation(anyApi.trips.update,{tripId:browserWidgetTrip,patch:{mode:'planner'},expectedMetadataRevision:1,vaultSession:session});
     const browserSummaryTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic summary trip',startDate:'2030-01-01',endDate:'2030-01-03',budgetGbp:200,vaultSession:session});
     const browserSummaryDay=await client.mutation(anyApi.trips.addDay,{tripId:browserSummaryTrip,dayIndex:0,vaultSession:session});
     await client.mutation(anyApi.trips.addItem,{tripId:browserSummaryTrip,dayId:browserSummaryDay,kind:'activity',title:'Synthetic item',priceGbp:12,vaultSession:session});
@@ -431,10 +432,10 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     console.log('Fixture authenticated in both tabs.');
     await until(async()=>await first.eval(`document.querySelector('#fixture-travel-widget')?.innerText.includes('Synthetic widget trip')`)&&await second.eval(`document.querySelector('#fixture-travel-widget')?.innerText.includes('Synthetic widget trip')`),'protected Travel widget in two tabs',300);
     await first.eval(`[...document.querySelectorAll('#fixture-travel-widget button')].find(x=>x.textContent.trim()==='Nature').click()`);
-    await until(async()=>{const trip=(await client.query(anyApi.trips.getFull,{tripId:browserWidgetTrip,vaultSession:session})).trip;return trip.metadataRevision===2&&trip.categories?.join() === 'nature'},'category update confirmed',300);
+    await until(async()=>{const trip=(await client.query(anyApi.trips.getFull,{tripId:browserWidgetTrip,vaultSession:session})).trip;return trip.metadataRevision===3&&trip.categories?.join() === 'nature'},'category update confirmed',300);
     await until(()=>second.eval(`[...document.querySelectorAll('#fixture-travel-widget button')].find(x=>x.textContent.trim()==='Restaurants')?.getAttribute('aria-pressed')==='false'`),'category update reaches other tab',300);
     await second.eval(`[...document.querySelectorAll('#fixture-travel-widget button')].find(x=>x.textContent.trim()==='Restaurants').click()`);
-    await until(async()=>{const trip=(await client.query(anyApi.trips.getFull,{tripId:browserWidgetTrip,vaultSession:session})).trip;return trip.metadataRevision===3&&trip.categories?.join() === 'nature,restaurants'},'second category update confirmed',300);
+    await until(async()=>{const trip=(await client.query(anyApi.trips.getFull,{tripId:browserWidgetTrip,vaultSession:session})).trip;return trip.metadataRevision===4&&trip.categories?.join() === 'nature,restaurants'},'second category update confirmed',300);
     await until(()=>first.eval(`[...document.querySelectorAll('#fixture-travel-widget button')].find(x=>x.textContent.trim()==='Restaurants')?.getAttribute('aria-pressed')==='true'`),'second category reaches first tab',300);
     console.log('Actual parent Travel widget synchronized revision-guarded category edits in two tabs; unrelated child views were stubbed.');
 

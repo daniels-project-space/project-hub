@@ -3,7 +3,7 @@
 export const HUB_QUERIES = [
   "alerts:list", "events:list", "expenses:list", "hunts:getRunRequest", "hunts:list", "ideas:latest", "notes:list",
   "projects:list", "settings:all", "travelCache:getCachedStays", "tripExtras:getTodosState", "tripExtras:listFlights",
-  "tripExtras:listLegs", "tripExtras:listStays", "tripExtras:listTodos", "trips:getBudget", "trips:getFull", "trips:getPlaceEnrichmentState", "trips:list",
+  "tripExtras:listLegs", "tripExtras:listStays", "tripExtras:listTodos", "trips:getActiveSelection", "trips:getBudget", "trips:getFull", "trips:getPlaceEnrichmentState", "trips:list",
   "wealth:getAiIncome", "wealth:getHistory", "wealth:getLivePrices", "wealth:getRentalRevenue",
   "wealth:getSavingsCheckin", "wealth:getWealth", "widgets:list",
 ] as const;

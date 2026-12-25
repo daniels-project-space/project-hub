@@ -504,7 +504,6 @@ export function TravelWidget() {
   const sessionGeneration = useRef(0);
 
   const updateTrip = useHubMutation(api.trips.update);
-  const setActive = useMutation(api.trips.setActive);
   const addItem = useMutation(api.trips.addItem);
   const removeItem = useMutation(api.trips.removeItem);
   const setItemStatus = useMutation(api.trips.setItemStatus);
@@ -542,13 +541,8 @@ export function TravelWidget() {
     void enrichPlaces({ tripId: selectedId }).catch(() => {});
   }, [full, selectedId, enrichPlaces, locked, fullError]);
 
-  const onPlanned = async (tripId: Id<"trips">) => {
+  const onPlanned = (tripId: Id<"trips">) => {
     setOverride(tripId);
-    try {
-      await setActive({ tripId });
-    } catch {
-      /* non-fatal — selection still works via override */
-    }
   };
 
   // Selected trip from the (already-loaded, reactive) list — carries mode +

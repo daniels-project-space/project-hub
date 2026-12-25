@@ -347,6 +347,8 @@ export default defineSchema({
     .index("by_active", ["active"])
     .index("by_createdAt", ["createdAt"]),
 
+  tripSelection: defineTable({ key: v.literal("active"), revision: v.number() }).index("by_key", ["key"]),
+
   // Planner results are kept until explicitly applied or reconciled. This
   // table is server-owned; public access goes through the guarded trips API.
   plannerDrafts: defineTable({
@@ -355,6 +357,7 @@ export default defineSchema({
     kind: v.union(v.literal("existing"), v.literal("new")),
     tripId: v.optional(v.id("trips")),
     baseSnapshot: v.optional(v.string()),
+    baseSelectionRevision: v.optional(v.number()),
     state: v.union(v.literal("pending"), v.literal("ready"), v.literal("applied"), v.literal("conflict")),
     days: v.optional(v.any()),
     newTrip: v.optional(newTripValidator),

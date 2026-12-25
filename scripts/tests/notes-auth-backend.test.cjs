@@ -261,6 +261,19 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.equal(row.metadataRevision,1); assert.equal(row.budgetRevision,1);
       await client.mutation(anyApi.trips.remove,{tripId:metadataTrip,vaultSession});
     }
+    for (let i = 0; i < 10; i++) {
+      const a=await client.mutation(anyApi.trips.create,{title:`Selection A ${i}`,vaultSession});
+      const b=await client.mutation(anyApi.trips.create,{title:`Selection B ${i}`,vaultSession});
+      const {revision}=await client.query(anyApi.trips.getActiveSelection,{vaultSession});
+      const choices=[a,b];
+      const attempts=await Promise.allSettled(choices.map(tripId=>client.mutation(anyApi.trips.setActive,{tripId,expectedSelectionRevision:revision,vaultSession})));
+      assert.equal(attempts.filter(result=>result.status==='fulfilled').length,1);
+      const winner=choices[attempts.findIndex(result=>result.status==='fulfilled')];
+      assert.deepEqual((await client.query(anyApi.trips.list,{vaultSession})).filter(row=>row.active).map(row=>row._id),[winner]);
+      await client.mutation(anyApi.trips.setActive,{tripId:winner,expectedSelectionRevision:revision,vaultSession});
+      await client.mutation(anyApi.trips.remove,{tripId:a,vaultSession});
+      await client.mutation(anyApi.trips.remove,{tripId:b,vaultSession});
+    }
     const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
     assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);
     const dataToken = crypto.randomBytes(32).toString('hex');
