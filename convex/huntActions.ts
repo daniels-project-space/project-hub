@@ -38,12 +38,15 @@ import { v } from "convex/values";
 import { randomUUID } from "node:crypto";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 
 // deepseek-v4-flash, pinned to trusted providers — SiliconFlow's fp8 quant corrupts
 // JSON output (see rental-manager-v2 DeepSeek quirks).
 const OPENROUTER_MODEL = "deepseek/deepseek-v4-flash";
 const OPENROUTER_PROVIDERS = { only: ["deepseek", "alibaba"] };
 const RESULT_MAX = 500; // aria capped last_result at 500 chars
+type HuntClaim = { hunt: Doc<"hunts"> } | { replay: { state: "running" | "completed" | "uncertain" | "blocked"; result?: { found: boolean; summary: string } } } | null;
+type HuntOutcome = { skipped: boolean; reason?: string } | { found: boolean; summary: string };
 
 async function getSecret(
   ctx: any,
@@ -152,11 +155,20 @@ async function llmEvaluate(
  * found or maxRuns.
  */
 export const runHunt = internalAction({
-  args: { huntId: v.id("hunts"), scheduled: v.optional(v.boolean()) },
-  handler: async (ctx, { huntId, scheduled }) => {
+  args: { huntId: v.id("hunts"), scheduled: v.optional(v.boolean()), requestId: v.optional(v.string()) },
+  handler: async (ctx, { huntId, scheduled, requestId }): Promise<HuntOutcome> => {
     const token = randomUUID();
-    const hunt = await ctx.runMutation(internal.hunts._claimRun, { id: huntId, token, scheduled: scheduled ?? false });
-    if (!hunt) return { skipped: true };
+    const claim: HuntClaim = await ctx.runMutation(internal.hunts._claimRun, { id: huntId, token, scheduled: scheduled ?? false, requestId });
+    if (!claim) return { skipped: true };
+    if ("replay" in claim) {
+      if (claim.replay.state === "completed") {
+        if (!claim.replay.result) throw new Error("Hunt request result is unavailable.");
+        return claim.replay.result;
+      }
+      if (claim.replay.state === "blocked") return { skipped: true, reason: "missing_credentials" };
+      return { skipped: true, reason: claim.replay.state === "uncertain" ? "uncertain" : "in_progress" };
+    }
+    const hunt = claim.hunt;
 
     try {
       const serpKey = await getSecret(ctx, "serpapi", "SERPAPI_KEY");

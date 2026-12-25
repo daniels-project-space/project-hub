@@ -150,6 +150,25 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     }
     console.log('Ten concurrent manual/scheduled hunt claims passed without provider calls.');
     for(let i=0;i<5;i++) {
+      const id=await client.mutation(anyApi.hunts.add,{query:'Synthetic request replay',vaultSession:session});
+      const other=await client.mutation(anyApi.hunts.add,{query:'Synthetic other hunt',vaultSession:session});
+      const requestId='fixture-request-race-'+String(i).padStart(4,'0'),tokens=['replay-a-'+i,'replay-b-'+i];
+      const claims=await Promise.all([
+        admin.mutation(anyApi.hunts._claimRun,{id,token:tokens[0],scheduled:false,requestId}),
+        rivalAdmin.mutation(anyApi.hunts._claimRun,{id,token:tokens[1],scheduled:false,requestId}),
+      ]);
+      assert.equal(claims.filter(x=>x?.hunt).length,1);
+      assert.equal(claims.filter(x=>x?.replay?.state==='running').length,1);
+      const winner=claims[0]?.hunt?0:1;
+      await admin.mutation(anyApi.hunts._recordRun,{id,token:tokens[winner],result:'Synthetic result',found:false});
+      assert.deepEqual(await client.action(anyApi.hunts.runNow,{id,requestId,vaultSession:session}),{found:false,summary:'Synthetic result'});
+      await assert.rejects(client.action(anyApi.hunts.runNow,{id:other,requestId,vaultSession:session}));
+      await assert.rejects(client.action(anyApi.hunts.runNow,{id,requestId}));
+      await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
+      await client.mutation(anyApi.hunts.remove,{id:other,vaultSession:session});
+    }
+    console.log('Five durable request replay races passed without provider calls.');
+    for(let i=0;i<5;i++) {
       const id=await client.mutation(anyApi.hunts.add,{query:'Synthetic blocked recovery',vaultSession:session});
       const token='fixture-block-'+i;
       await admin.mutation(anyApi.hunts._claimRun,{id,token,scheduled:false});

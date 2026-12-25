@@ -269,9 +269,9 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     for (const [fn,args] of [[anyApi.hunts.add,{query:'Injected'}],[anyApi.hunts.update,{id:hunt,active:false}],[anyApi.hunts.remove,{id:hunt}],[anyApi.alerts.add,{symbol:'TEST',kind:'above',threshold:1}],[anyApi.alerts.update,{id:alert,active:false}],[anyApi.alerts.remove,{id:alert}]]) {
       await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
     }
-    await assert.rejects(client.action(anyApi.hunts.runNow,{id:hunt}), /Vault authentication required/);
+    await assert.rejects(client.action(anyApi.hunts.runNow,{id:hunt,requestId:"fixture-unauthorized-0001"}), /Vault authentication required/);
     await client.mutation(anyApi.hunts.update,{id:hunt,active:false,vaultSession});
-    assert.deepEqual(await client.action(anyApi.hunts.runNow,{id:hunt,vaultSession}),{skipped:true});
+    assert.deepEqual(await client.action(anyApi.hunts.runNow,{id:hunt,requestId:"fixture-authorized-00001",vaultSession}),{skipped:true});
     await assert.rejects(client.query(anyApi.projects.list,{}), /Vault authentication required/);
     await assert.rejects(client.query(anyApi.projects.getBySlug,{slug:'fixture'}), /Vault authentication required/);
     await assert.rejects(client.mutation(anyApi.projects.upsert,{slug:'fixture',name:'Fixture',status:'wip'}), /Vault authentication required/);

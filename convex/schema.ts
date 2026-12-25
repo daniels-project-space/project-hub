@@ -205,7 +205,7 @@ export default defineSchema({
   // the checker; table defined now). Field names match the Phase plan contract;
   // optional fields preserve aria/lib/hunts.js semantics (schedule/maxRuns/runs).
   hunts: defineTable({
-    runClaim: v.optional(v.object({ token: v.string(), startedAt: v.number(), state: v.union(v.literal("running"), v.literal("uncertain"), v.literal("blocked")) })),
+    runClaim: v.optional(v.object({ token: v.string(), startedAt: v.number(), state: v.union(v.literal("running"), v.literal("uncertain"), v.literal("blocked")), requestId: v.optional(v.string()) })),
     query: v.string(), // the hunt task, e.g. "Sony A7IV under £1500"
     criteria: v.optional(v.string()), // optional structured criteria / stop_when
     schedule: v.optional(v.string()), // cron expression (aria parity)
@@ -217,6 +217,12 @@ export default defineSchema({
     createdAt: v.number(),
     ownerId: v.optional(v.string()),
   }).index("by_active", ["active"]),
+
+  huntRunRequests: defineTable({
+    requestId: v.string(), huntId: v.id("hunts"), token: v.string(), createdAt: v.number(),
+    state: v.union(v.literal("running"), v.literal("completed"), v.literal("uncertain"), v.literal("blocked")),
+    result: v.optional(v.object({ found: v.boolean(), summary: v.string() })),
+  }).index("by_request", ["requestId"]),
 
   // --- Phase 16 (Wealth completion) additive tables ---
 

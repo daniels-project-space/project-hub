@@ -155,18 +155,33 @@ export const clearBlocked = mutation({
   },
 });
 
+/** Read an exact manual operation without initiating or retrying provider work. */
+export const getRunRequest = query({
+  args: { ...hubCredentials, id: v.id("hunts"), requestId: v.string() },
+  handler: async (ctx, { id, requestId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    await requireHubHuntAction(ctx, { vaultToken, vaultSession });
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)) throw new Error("Invalid hunt request identity.");
+    const request = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", requestId)).unique();
+    if (!request) return null;
+    if (request.huntId !== id) throw new Error("Hunt request identity belongs to another hunt.");
+    return { state: request.state, result: request.result ?? null, createdAt: request.createdAt };
+  },
+});
+
 /** Kick a single hunt check immediately from the widget ("check now"). */
 export const runNow = action({
-  args: { ...hubCredentials, id: v.id("hunts") },
+  args: { ...hubCredentials, id: v.id("hunts"), requestId: v.string() },
   handler: async (
     ctx,
-    { id, vaultToken, vaultSession },
+    { id, requestId, vaultToken, vaultSession },
   ): Promise<
-    { skipped: boolean } | { found: boolean; summary: string }
+    { skipped: boolean; reason?: string } | { found: boolean; summary: string }
   > => {
     await ctx.runQuery(internal.vaultAuth.authorizeHubDataWrite, { vaultToken, vaultSession });
     await ctx.runQuery(internal.vaultAuth.authorizeHuntAction, { vaultToken, vaultSession });
-    return await ctx.runAction(internal.huntActions.runHunt, { huntId: id });
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)) throw new Error("Invalid hunt request identity.");
+    return await ctx.runAction(internal.huntActions.runHunt, { huntId: id, requestId });
   },
 });
 
@@ -183,13 +198,22 @@ export const _get = internalQuery({
 
 /** A claim never expires automatically: an interrupted provider call may have cost money. */
 export const _claimRun = internalMutation({
-  args: { id: v.id("hunts"), token: v.string(), scheduled: v.boolean() },
-  handler: async (ctx, { id, token, scheduled }) => {
+  args: { id: v.id("hunts"), token: v.string(), scheduled: v.boolean(), requestId: v.optional(v.string()) },
+  handler: async (ctx, { id, token, scheduled, requestId }) => {
+    if (scheduled && requestId) throw new Error("Invalid scheduled hunt request.");
+    if (requestId) {
+      const previous = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", requestId)).unique();
+      if (previous) {
+        if (previous.huntId !== id) throw new Error("Hunt request identity belongs to another hunt.");
+        return { replay: { state: previous.state, result: previous.result } };
+      }
+    }
     const hunt = await ctx.db.get(id);
     if (!hunt || !hunt.active || hunt.runClaim || (hunt.runs ?? 0) >= (hunt.maxRuns ?? DEFAULT_MAX_RUNS)) return null;
     if (scheduled && hunt.lastCheckedAt != null && Date.now() - hunt.lastCheckedAt < scheduleToMs(hunt.schedule)) return null;
-    await ctx.db.patch(id, { runClaim: { token, startedAt: Date.now(), state: "running" } });
-    return hunt;
+    if (requestId) await ctx.db.insert("huntRunRequests", { requestId, huntId: id, token, createdAt: Date.now(), state: "running" });
+    await ctx.db.patch(id, { runClaim: { token, startedAt: Date.now(), state: "running", ...(requestId ? { requestId } : {}) } });
+    return { hunt };
   },
 });
 
@@ -197,7 +221,14 @@ export const _markRunUncertain = internalMutation({
   args: { id: v.id("hunts"), token: v.string() },
   handler: async (ctx, { id, token }) => {
     const hunt = await ctx.db.get(id);
-    if (hunt?.runClaim?.token === token) await ctx.db.patch(id, { runClaim: { ...hunt.runClaim, state: "uncertain" } });
+    if (hunt?.runClaim?.token === token) {
+      if (hunt.runClaim.requestId) {
+        const request = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", hunt.runClaim!.requestId!)).unique();
+        if (!request || request.token !== token || request.state !== "running") throw new Error("Hunt request is no longer current.");
+        await ctx.db.patch(request._id, { state: "uncertain" });
+      }
+      await ctx.db.patch(id, { runClaim: { ...hunt.runClaim, state: "uncertain" } });
+    }
   },
 });
 
@@ -207,6 +238,11 @@ export const _markRunBlocked = internalMutation({
   handler: async (ctx, { id, token }) => {
     const hunt = await ctx.db.get(id);
     if (!hunt || hunt.runClaim?.token !== token || hunt.runClaim.state !== "running") throw new Error("Hunt run is no longer current.");
+    if (hunt.runClaim.requestId) {
+      const request = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", hunt.runClaim!.requestId!)).unique();
+      if (!request || request.token !== token || request.state !== "running") throw new Error("Hunt request is no longer current.");
+      await ctx.db.patch(request._id, { state: "blocked" });
+    }
     await ctx.db.patch(id, { runClaim: { ...hunt.runClaim, state: "blocked" } });
   },
 });
@@ -241,6 +277,11 @@ export const _recordRun = internalMutation({
   handler: async (ctx, { id, token, result, found }) => {
     const h = await ctx.db.get(id);
     if (!h || h.runClaim?.token !== token || h.runClaim.state !== "running") throw new Error("Hunt run is no longer current.");
+    if (h.runClaim.requestId) {
+      const request = await ctx.db.query("huntRunRequests").withIndex("by_request", q => q.eq("requestId", h.runClaim!.requestId!)).unique();
+      if (!request || request.token !== token || request.state !== "running") throw new Error("Hunt request is no longer current.");
+      await ctx.db.patch(request._id, { state: "completed", result: { found, summary: result.slice(0, RESULT_MAX) } });
+    }
     const runs = (h.runs ?? 0) + 1;
     const maxRuns = h.maxRuns ?? DEFAULT_MAX_RUNS;
     const patch: Record<string, unknown> = {

@@ -20,6 +20,8 @@ It also races manual and scheduled internal hunt claims ten times, rejects a sta
 
 It races five recoveries of a synthetic blocked claim, verifying that only one recovery succeeds and the hunt is left paused. Running or uncertain claims are covered by isolated backend tests and are not cleared by this recovery path.
 
+It also races five identical synthetic manual request identities, confirms one claim and one in-progress replay, then verifies a completed result can be recovered without a provider call and cannot be reused for another hunt or without authorization.
+
 It also seeds fictional music-income figures into that backend and checks anonymous denial, display in both authenticated tabs, and removal on sign-out. It does not poll music-house or any external provider.
 
 For search and the command center, the fixture uses actual components and protected query routes with a synthetic project and to-do. It exercises the real to-do provider and widget in two tabs, including sign-out, sign-in and another sign-out; the logout checks have a three-second bound, shorter than the provider's 30-second polling interval. Settings, weather and the settings panel are replaced with fixtures. The focused component test separately checks search when a synthetic to-do provider retains data.
