@@ -70,7 +70,7 @@ describe("private wealth write authorization", () => {
     });
     const asset = await c.mutation(api.wealth.upsertAsset, { category: "property", label: "Fixture", lastValueGBP: 42, vaultSession });
     await expect(c.mutation(api.wealth.removeAsset, { id: asset, vaultToken: reader })).rejects.toThrow();
-    await c.mutation(api.wealth.setManualAssetValue, { label: "Fixture", valueGBP: 43, vaultToken: writer });
+    await c.mutation(api.wealth.setManualAssetValue, { id: asset, expectedRevision: 0, label: "Fixture", valueGBP: 43, vaultToken: writer });
     const row = await c.run(async (ctx) => ctx.db.get(asset));
     expect(row?.lastValueGBP).toBe(43);
     expect(row).not.toHaveProperty("vaultToken");
@@ -80,14 +80,14 @@ describe("private wealth write authorization", () => {
     await c.mutation(api.wealth.removeMarginPosition, { id: margin, vaultSession });
     await c.mutation(api.wealth.backfillBinanceHistory, { entries: [], vaultSession });
     await c.mutation(api.wealth.seedBinanceSpot, { vaultSession });
-    await c.mutation(api.wealth.setCashValue, { valueGBP: 1, vaultSession });
+    await c.mutation(api.wealth.setCashValue, { valueGBP: 1, expectedTarget: null, vaultSession });
     await c.mutation(api.wealth.importSnapshot, { ts: 1, totalGBP: 1, vaultSession });
     await c.mutation(api.wealth.importSnapshots, { rows: [], vaultSession });
-    await c.mutation(api.wealth.checkinSavings, { valueGBP: 1, vaultSession });
+    await c.mutation(api.wealth.checkinSavings, { valueGBP: 1, expectedTarget: null, vaultSession });
     await c.mutation(internal.wealth._removeAssetForRefresh, { id: asset, expectedRevision: 1 });
     expect(await c.run(async (ctx) => ctx.db.get(asset))).toBeNull();
     const other = await c.mutation(api.wealth.upsertAsset, { category: "property", label: "Other", vaultSession });
-    await c.mutation(api.wealth.removeAsset, { id: other, vaultSession });
+    await c.mutation(api.wealth.removeAsset, { id: other, expectedRevision: 0, vaultSession });
     await expect(c.mutation(api.wealth.ingest, { token: "invalid", spotGbp: 1, positions: [] })).rejects.toThrow("unauthorized");
   });
 });

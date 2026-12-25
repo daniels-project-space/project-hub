@@ -183,7 +183,7 @@ describe("price refresh revision parity", () => {
     const refresh = c.action(internal.wealthActions.refreshPricesInternal, {});
     await started;
     for (const [index, label] of ["Stocks", "Gold", "Cash", "Property", "Inventory"].entries()) {
-      await c.mutation(api.wealth.setManualAssetValue, { vaultToken, label, valueGBP: 100 + index });
+      await c.mutation(api.wealth.setManualAssetValue, { vaultToken, id: ids[index], expectedRevision: 0, label, valueGBP: 100 + index });
     }
     release();
     const stale = await refresh;
@@ -226,7 +226,7 @@ describe("refresh cleanup revision parity", () => {
         if (getFunctionName(ref) === "wealth:_removeAssetForRefresh") {
           cleanupIds.push(args.id!);
           if (args.id === ids.auto) await c.mutation(internal.wealth._upsertAutoAsset, { category: "crypto", label: "USDC (Coinbase)", currency: "USDC", newValueGBP: 7 });
-          if (args.id === ids.manual) await c.mutation(api.wealth.setManualAssetValue, { vaultToken: "r".repeat(40), label: "Coinbase", category: "crypto", valueGBP: 20 });
+          if (args.id === ids.manual) await c.mutation(api.wealth.setManualAssetValue, { vaultToken: "r".repeat(40), id: ids.manual, expectedRevision: 0, label: "Coinbase", category: "crypto", valueGBP: 20 });
         }
         return c.mutation(ref as never, args as never);
       },

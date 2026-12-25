@@ -32,6 +32,8 @@ import {
 } from "lucide-react";
 import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
+type AssetTarget = { id: Id<"assets">; revision: number } | null;
 import { useSettings } from "@/components/settings-provider";
 import { WidgetSlot } from "../widget-slot";
 import { Card } from "@/components/ui/card";
@@ -286,6 +288,8 @@ export function WealthWidget() {
   // (Phase 16 split); manual rows labelled "Coinbase"/"Binance" also classify.
   const cryptoSplit = useMemo(() => {
     const rows = (byCategory.crypto?.assets ?? []) as {
+      _id: Id<"assets">;
+      revision: number;
       label: string;
       source?: string;
       externalRef?: string | null;
@@ -297,7 +301,7 @@ export function WealthWidget() {
     // Phase 17: capture the MANUAL Binance spot row so the tile can offer an
     // inline pencil edit (Binance auto-fetch is geo-blocked → manual like Stocks).
     let binanceManual:
-      | { label: string; category: string; lastValueGBP: number | null }
+      | { _id: Id<"assets">; revision: number; label: string; category: string; lastValueGBP: number | null }
       | undefined;
     for (const a of rows) {
       const ref = (a.externalRef ?? "").toLowerCase();
@@ -307,6 +311,8 @@ export function WealthWidget() {
         binance += v;
         if (a.source === "manual" && !binanceManual) {
           binanceManual = {
+            _id: a._id,
+            revision: a.revision,
             label: a.label,
             category: "crypto",
             lastValueGBP: a.lastValueGBP ?? null,
@@ -389,10 +395,12 @@ export function WealthWidget() {
           />
         ) : (
           <>
-            {checkin?.due && (
+            {checkin && (
               <SavingsCheckinCard
+                due={checkin.due}
                 savingsGbp={checkin.savingsGbp}
-                onSave={(v) => saveCheckin({ valueGBP: v })}
+                target={checkin.target}
+                onSave={(v, target) => saveCheckin({ valueGBP: v, expectedTarget: target })}
               />
             )}
 
@@ -1011,6 +1019,7 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 
   const [form, setForm] = useState(BLANK);
   const [busy, setBusy] = useState(false);
+  const [operationError, setOperationError] = useState("");
 
   const manualAssets = useMemo(() => {
     const out: any[] = [];
@@ -1040,6 +1049,7 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Sheet open={open} onClose={onClose} title="Edit Assets" side="right">
       <div className="space-y-4 w-[min(92vw,440px)]">
+        {operationError && <p role="alert" className="text-amber">{operationError}</p>}
         <button
           type="button"
           disabled={busy}
@@ -1144,7 +1154,7 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
                 <button
                   type="button"
                   aria-label={`Remove ${a.label}`}
-                  onClick={() => remove({ id: a._id })}
+                  onClick={() => void remove({ id: a._id, expectedRevision: a.revision }).catch(() => setOperationError("Removal could not be confirmed. Review the current asset before trying again."))}
                   className="p-1 rounded text-paper-faint hover:text-rose-soft"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -1178,37 +1188,45 @@ function EditSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 // Phase 17: generalized from the Stocks-only editor to any MANUAL asset row,
 // scoped by the asset's own category — used by BOTH the Stocks £7k tile AND the
 // Binance spot sub-line (Binance auto-fetch is geo-blocked, so it's manual now).
-function EditValueButton({
+export function EditValueButton({
   asset,
 }: {
-  asset: { label: string; category: string; lastValueGBP: number | null };
+  asset: { _id: Id<"assets">; revision: number; label: string; category: string; lastValueGBP: number | null };
 }) {
   const setValue = useMutation(api.wealth.setManualAssetValue);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [editAsset, setEditAsset] = useState<typeof asset | null>(null);
 
   const begin = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setDraft(asset.lastValueGBP != null ? String(Math.round(asset.lastValueGBP)) : "");
+    setEditAsset({ ...asset });
+    setDraft(asset.lastValueGBP != null ? String(asset.lastValueGBP) : "");
+    setError("");
     setOpen(true);
   };
 
   const save = async (e?: React.MouseEvent | React.FormEvent) => {
     e?.stopPropagation();
     const n = Number(draft);
-    if (!Number.isFinite(n)) {
-      setOpen(false);
+    if (!draft.trim() || !Number.isFinite(n) || !editAsset) {
+      setError("Enter a valid value.");
       return;
     }
     setBusy(true);
     try {
       await setValue({
-        label: asset.label,
+        id: editAsset._id,
+        expectedRevision: editAsset.revision,
+        label: editAsset.label,
         valueGBP: n,
-        category: asset.category,
+        category: editAsset.category,
       });
       setOpen(false);
+    } catch {
+      setError("The change could not be confirmed. Review the current asset before trying again.");
     } finally {
       setBusy(false);
     }
@@ -1254,6 +1272,7 @@ function EditValueButton({
       >
         <Check className="w-3 h-3" />
       </button>
+      {error && <span role="alert" className="text-amber">{error}</span>}
     </span>
   );
 }
@@ -1265,7 +1284,7 @@ function EditValueButton({
 // exists. The edited value flows into byCategory.cash → total, so the net-worth
 // headline updates immediately. The editor targets only the manual Cash row;
 // other cash accounts, including savings, are not part of its input value.
-export function CashEditButton({ cashAssets }: { cashAssets: Array<{ label: string; source?: string; lastValueGBP?: number | null }> }) {
+export function CashEditButton({ cashAssets }: { cashAssets: Array<{ _id: Id<"assets">; revision: number; label: string; source?: string; lastValueGBP?: number | null }> }) {
   const matches = cashAssets.filter((asset) => asset.source === "manual" && asset.label === "Cash");
   const currentValue = matches.length ? (matches[0].lastValueGBP ?? null) : 0;
   const setCash = useMutation(api.wealth.setCashValue);
@@ -1273,9 +1292,11 @@ export function CashEditButton({ cashAssets }: { cashAssets: Array<{ label: stri
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [editTarget, setEditTarget] = useState<AssetTarget>(null);
 
   const begin = (e: React.MouseEvent) => {
     e.stopPropagation();
+    setEditTarget(matches.length ? { id: matches[0]._id, revision: matches[0].revision } : null);
     setDraft(currentValue != null && Number.isFinite(currentValue) ? String(currentValue) : "");
     setError("");
     setOpen(true);
@@ -1290,7 +1311,7 @@ export function CashEditButton({ cashAssets }: { cashAssets: Array<{ label: stri
     }
     setBusy(true);
     try {
-      await setCash({ valueGBP: n });
+      await setCash({ valueGBP: n, expectedTarget: editTarget });
       setOpen(false);
     } catch {
       setError("The change could not be confirmed. Check the current account value before trying again.");
@@ -1436,16 +1457,24 @@ function RentalRevenueTile({
 // rental profit accumulates in net worth anchored to reality. Binance /
 // Coinbase are live-fed — transfers from them net out automatically; manual
 // tiles (Stocks/Gold/Inventory) need their own update on a transfer.
-function SavingsCheckinCard({
+export function SavingsCheckinCard({
   savingsGbp,
+  due,
+  target,
   onSave,
 }: {
   savingsGbp: number | null;
-  onSave: (v: number) => void;
+  due: boolean;
+  target: AssetTarget;
+  onSave: (v: number, target: AssetTarget) => Promise<unknown>;
 }) {
   const [val, setVal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const original = useRef<AssetTarget | undefined>(undefined);
   const parsed = parseFloat(val.replace(/,/g, ""));
   const valid = Number.isFinite(parsed) && parsed >= 0;
+  if (!due && original.current === undefined) return null;
   return (
     <Card className="border-amber/40">
       <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-amber">
@@ -1462,19 +1491,26 @@ function SavingsCheckinCard({
           type="text"
           inputMode="decimal"
           value={val}
-          onChange={(e) => setVal(e.target.value)}
+          onChange={(e) => { if (original.current === undefined) original.current = target; setVal(e.target.value); }}
           placeholder="0.00"
           className="flex-1 min-w-0 bg-ink-3/60 border border-rule-soft/60 rounded-md px-2.5 py-1.5 font-mono text-sm tabular-nums text-paper focus:outline-none focus:border-amber/50"
         />
         <button
           type="button"
-          disabled={!valid}
-          onClick={() => valid && onSave(parsed)}
+          disabled={!valid || busy}
+          onClick={async () => {
+            if (!valid || busy || original.current === undefined) return;
+            setBusy(true); setError("");
+            try { await onSave(parsed, original.current); original.current = undefined; setVal(""); }
+            catch { setError("The change could not be confirmed. Review the current savings value before trying again."); }
+            finally { setBusy(false); }
+          }}
           className="px-3 py-1.5 rounded-md font-mono text-[11px] uppercase tracking-[0.16em] bg-amber/20 text-amber border border-amber/40 hover:bg-amber/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           Save
         </button>
       </div>
+      {error && <p role="alert" className="text-amber">{error}</p>}
       <p className="mt-2 font-mono text-[9px] leading-relaxed text-paper-faint">
         Binance/Coinbase moves are tracked automatically. If part of this came
         from selling Stocks, Gold or Inventory, update that tile too so it

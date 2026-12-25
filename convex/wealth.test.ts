@@ -83,7 +83,7 @@ describe("manual upsertAsset / removeAsset", () => {
       category: "property", label: "Flat", lastValueGBP: 200000,
     });
     await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
-      id, category: "property", label: "Flat", lastValueGBP: 210000,
+      id, expectedRevision: 0, category: "property", label: "Flat", lastValueGBP: 210000,
     });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.assetCount).toBe(1);
@@ -106,7 +106,7 @@ describe("manual upsertAsset / removeAsset", () => {
     const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN,
       category: "stocks", label: "AAPL", lastValueGBP: 999,
     });
-    await c.mutation(api.wealth.removeAsset, { vaultToken: ROOT_TOKEN, id });
+    await c.mutation(api.wealth.removeAsset, { vaultToken: ROOT_TOKEN, id, expectedRevision: 0 });
     const w = await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN });
     expect(w.assetCount).toBe(0);
     expect(w.totalGBP).toBe(0);
@@ -203,8 +203,8 @@ describe("anti-staleness contract: _upsertAutoAsset", () => {
 describe("cash account isolation", () => {
   it("does not overwrite a separate Revolut savings account when setting Cash", async () => {
     const c = t();
-    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 1250 });
-    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 75 });
+    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 1250, expectedTarget: null });
+    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 75, expectedTarget: null });
     const rows = (await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN })).byCategory.cash.assets;
     expect(rows.find(a => a.label === "Savings (Revolut)")?.lastValueGBP).toBe(1250);
     expect(rows.find(a => a.label === "Cash")?.lastValueGBP).toBe(75);
@@ -212,9 +212,8 @@ describe("cash account isolation", () => {
 
   it("refuses an ambiguous Cash target rather than choosing an arbitrary row", async () => {
     const c = t();
-    const first = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "Cash", lastValueGBP: 20 });
-    const second = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "Cash", lastValueGBP: 30 });
-    await expect(c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 99 })).rejects.toThrow("Multiple manual cash accounts");
+    const [first, second] = await c.run(async ctx => Promise.all([20, 30].map(lastValueGBP => ctx.db.insert("assets", { category: "cash", label: "Cash", source: "manual", currency: "GBP", lastValueGBP }))));
+    await expect(c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 99, expectedTarget: null })).rejects.toThrow("Multiple manual cash accounts");
     expect((await c.run(ctx => ctx.db.get(first)))?.lastValueGBP).toBe(20);
     expect((await c.run(ctx => ctx.db.get(second)))?.lastValueGBP).toBe(30);
   });
@@ -226,11 +225,11 @@ describe("asset revision tracking", () => {
     const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "Cash", lastValueGBP: 20 });
     const revision = async () => (await c.run(ctx => ctx.db.get(id)))?.revision ?? 0;
     expect(await revision()).toBe(0);
-    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 21 });
+    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 21, expectedTarget: { id, revision: 0 } });
     expect(await revision()).toBe(1);
-    await c.mutation(api.wealth.setManualAssetValue, { vaultToken: ROOT_TOKEN, label: "Cash", category: "cash", valueGBP: 22 });
+    await c.mutation(api.wealth.setManualAssetValue, { vaultToken: ROOT_TOKEN, id, expectedRevision: 1, label: "Cash", category: "cash", valueGBP: 22 });
     expect(await revision()).toBe(2);
-    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, id, category: "cash", label: "Cash", lastValueGBP: 23 });
+    await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, id, expectedRevision: 2, category: "cash", label: "Cash", lastValueGBP: 23 });
     expect(await revision()).toBe(3);
     await c.mutation(internal.wealth._setAssetValue, { id, valueGBP: 24, pricedAt: 1, expectedRevision: 3 });
     expect(await revision()).toBe(4);
@@ -239,8 +238,9 @@ describe("asset revision tracking", () => {
   });
   it("advances existing savings records when a check-in changes them", async () => {
     const c = t();
-    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 20 });
-    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 21 });
+    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 20, expectedTarget: null });
+    const target = (await c.query(api.wealth.getSavingsCheckin, { vaultToken: ROOT_TOKEN })).target;
+    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 21, expectedTarget: target });
     const row = (await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN })).byCategory.cash.assets.find(a => a.label === "Savings (Revolut)");
     expect(row?.revision).toBe(1);
   });
@@ -250,7 +250,7 @@ describe("stale price refresh", () => {
   it("rejects a refresh based on a version superseded by a manual edit", async () => {
     const c = t();
     const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "cash", label: "Cash", lastValueGBP: 20 });
-    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 21 });
+    await c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 21, expectedTarget: { id, revision: 0 } });
     await expect(c.mutation(internal.wealth._setAssetValue, { id, valueGBP: 99, pricedAt: 1, expectedRevision: 0 })).rejects.toThrow("changed");
     expect((await c.run(ctx => ctx.db.get(id)))?.lastValueGBP).toBe(21);
   });
@@ -279,7 +279,7 @@ describe("asset revision parity", () => {
   it("fails closed for corrupt or exhausted revisions", async () => {
     const c = t();
     const id = await c.run(ctx => ctx.db.insert("assets", { category: "cash", label: "Cash", source: "manual", currency: "GBP", lastValueGBP: 10, revision: Number.MAX_SAFE_INTEGER }));
-    await expect(c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 11 })).rejects.toThrow("Invalid asset revision");
+    await expect(c.mutation(api.wealth.setCashValue, { vaultToken: ROOT_TOKEN, valueGBP: 11, expectedTarget: { id, revision: Number.MAX_SAFE_INTEGER } })).rejects.toThrow("Invalid asset revision");
     expect((await c.run(ctx => ctx.db.get(id)))?.lastValueGBP).toBe(10);
   });
 });
@@ -289,7 +289,7 @@ it("advances the savings revision when month-end banking changes it", async () =
   vi.setSystemTime(new Date("2030-01-31T23:50:00Z"));
   try {
     const c = t();
-    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 20 });
+    await c.mutation(api.wealth.checkinSavings, { vaultToken: ROOT_TOKEN, valueGBP: 20, expectedTarget: null });
     expect(await c.mutation(internal.wealth.bankMonthlyCashflow, {})).toMatchObject({ banked: true });
     const row = (await c.query(api.wealth.getWealth, { vaultToken: ROOT_TOKEN })).byCategory.cash.assets.find(a => a.label === "Savings (Revolut)");
     expect(row?.revision).toBe(1);
@@ -300,7 +300,7 @@ describe("refresh asset cleanup", () => {
   it("does not remove an asset changed after it was selected for cleanup", async () => {
     const c = t();
     const id = await c.mutation(api.wealth.upsertAsset, { vaultToken: ROOT_TOKEN, category: "crypto", label: "Coinbase", lastValueGBP: 20 });
-    await c.mutation(api.wealth.setManualAssetValue, { vaultToken: ROOT_TOKEN, label: "Coinbase", category: "crypto", valueGBP: 21 });
+    await c.mutation(api.wealth.setManualAssetValue, { vaultToken: ROOT_TOKEN, id, expectedRevision: 0, label: "Coinbase", category: "crypto", valueGBP: 21 });
     await expect(c.mutation(internal.wealth._removeAssetForRefresh, { id, expectedRevision: 0 })).rejects.toThrow("changed");
     expect((await c.run(ctx => ctx.db.get(id)))?.lastValueGBP).toBe(21);
     await c.mutation(internal.wealth._removeAssetForRefresh, { id, expectedRevision: 1 });

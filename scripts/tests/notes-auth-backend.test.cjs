@@ -152,7 +152,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     ]) await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
     assert.equal((await client.query(anyApi.wealth.getWealth, {vaultSession})).totalGBP,42);
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
-    await client.mutation(anyApi.wealth.removeAsset,{id:asset,vaultSession});
+    await client.mutation(anyApi.wealth.removeAsset,{id:asset,expectedRevision:0,vaultSession});
     const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
     const dataToken = crypto.randomBytes(32).toString('hex');
     const travelToken = crypto.randomBytes(32).toString('hex');

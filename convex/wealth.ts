@@ -27,6 +27,13 @@ import type { Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
+const targetValidator = v.optional(v.union(v.null(), v.object({ id: v.id("assets"), revision: v.number() })));
+type AssetTarget = { id: Id<"assets">; revision: number } | null | undefined;
+function assertAssetTarget(current: { _id: Id<"assets">; revision?: number } | null, expected: AssetTarget): void {
+  if (expected === undefined) throw new Error("Asset revision is required.");
+  if (expected === null) { if (current) throw new Error("Asset changed since it was read."); return; }
+  if (!current || current._id !== expected.id || !Number.isSafeInteger(expected.revision) || expected.revision < 0 || (current.revision ?? 0) !== expected.revision) throw new Error("Asset changed since it was read.");
+}
 
 const GBP = "GBP";
 
@@ -1107,6 +1114,7 @@ export const upsertAsset = mutation({
   args: {
     ...hubCredentials,
     id: v.optional(v.id("assets")),
+    expectedRevision: v.optional(v.number()),
     category: v.union(
       v.literal("crypto"),
       v.literal("stocks"),
@@ -1129,6 +1137,14 @@ export const upsertAsset = mutation({
     assertFinite("quantity", a.quantity);
     assertFinite("balanceNative", a.balanceNative);
     assertFinite("lastValueGBP", a.lastValueGBP);
+    // These named accounts are also created by dedicated check-in controls.
+    // Guard the general editor in the same transaction so it cannot bypass them.
+    if (a.category === "cash" && (a.label === "Cash" || a.label === SAVINGS_LABEL)) {
+      const rows = await ctx.db.query("assets").withIndex("by_category", q => q.eq("category", "cash")).collect();
+      if (rows.some(row => row._id !== a.id && row.label === a.label && (a.label === SAVINGS_LABEL || row.source === "manual"))) {
+        throw new Error("This cash account already exists; edit the existing account.");
+      }
+    }
     const base = {
       category: a.category,
       label: a.label,
@@ -1140,16 +1156,20 @@ export const upsertAsset = mutation({
       ownerId: a.ownerId,
     };
     if (a.id) {
+      const current = await ctx.db.get(a.id);
+      if (!current || current.source !== "manual") throw new Error("Manual asset changed since it was read.");
+      assertAssetTarget(current, a.expectedRevision === undefined ? undefined : { id: a.id, revision: a.expectedRevision });
       const patch: Record<string, unknown> = { ...base };
       if (a.lastValueGBP !== undefined) {
         patch.lastValueGBP = a.lastValueGBP;
         patch.lastPricedAt = Date.now();
       }
-      await patchAsset(ctx, a.id, patch);
+      await patchAsset(ctx, a.id, patch, a.expectedRevision);
       // Refresh the live doc so the PREFERRED headline + tiles update now.
       await recomputeLiveDoc(ctx);
       return a.id;
     }
+    if (a.expectedRevision !== undefined) throw new Error("Unexpected asset revision for a new asset.");
     const newId = await ctx.db.insert("assets", {
       ...base,
       lastValueGBP: a.lastValueGBP,
@@ -1168,9 +1188,11 @@ async function removeAssetRow(ctx: MutationCtx, id: Id<"assets">) {
 }
 
 export const removeAsset = mutation({
-  args: { ...hubCredentials, id: v.id("assets"), ownerId: v.optional(v.string()) },
-  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+  args: { ...hubCredentials, id: v.id("assets"), expectedRevision: v.optional(v.number()), ownerId: v.optional(v.string()) },
+  handler: async (ctx, { id, expectedRevision, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const current = await ctx.db.get(id);
+    assertAssetTarget(current, expectedRevision === undefined ? undefined : { id, revision: expectedRevision });
     return await removeAssetRow(ctx, id);
   },
 });
@@ -1200,28 +1222,24 @@ export const _removeAssetForRefresh = internalMutation({
 export const setManualAssetValue = mutation({
   args: {
     ...hubCredentials,
+    id: v.optional(v.id("assets")),
+    expectedRevision: v.optional(v.number()),
     label: v.string(),
     valueGBP: v.number(),
     category: v.optional(v.string()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { label, valueGBP, category, vaultToken, vaultSession }) => {
+  handler: async (ctx, { id, expectedRevision, label, valueGBP, category, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("valueGBP", valueGBP);
-    const rows = await ctx.db.query("assets").collect();
-    const match = rows.find(
-      (r) =>
-        r.label === label &&
-        r.source === "manual" &&
-        (category === undefined || r.category === category),
-    );
-    if (!match) {
-      throw new Error(`No manual asset found with label "${label}"`);
-    }
+    if (!id || expectedRevision === undefined) throw new Error("Asset revision is required.");
+    const match = await ctx.db.get(id);
+    assertAssetTarget(match, { id, revision: expectedRevision });
+    if (!match || match.source !== "manual" || match.label !== label || (category !== undefined && match.category !== category)) throw new Error("Manual asset changed since it was read.");
     await patchAsset(ctx, match._id, {
       lastValueGBP: valueGBP,
       lastPricedAt: Date.now(),
-    });
+    }, expectedRevision);
     // Refresh the live doc so the PREFERRED headline + tile values update now.
     await recomputeLiveDoc(ctx);
     return match._id;
@@ -1297,13 +1315,15 @@ export const setCashValue = mutation({
   args: {
     ...hubCredentials,
     valueGBP: v.number(),
+    expectedTarget: targetValidator,
     label: v.optional(v.string()), // default "Cash"
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { valueGBP, label, ownerId, vaultToken, vaultSession }) => {
+  handler: async (ctx, { valueGBP, label, ownerId, expectedTarget, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("valueGBP", valueGBP);
     const desiredLabel = label ?? "Cash";
+    if (desiredLabel === SAVINGS_LABEL) throw new Error("Use the savings check-in for this account.");
     const cashRows = await ctx.db
       .query("assets")
       .withIndex("by_category", (q) => q.eq("category", "cash"))
@@ -1311,12 +1331,13 @@ export const setCashValue = mutation({
     // Never update a different cash account merely because it was listed first.
     const matches = cashRows.filter((r) => r.source === "manual" && r.label === desiredLabel);
     if (matches.length > 1) throw new Error("Multiple manual cash accounts have this label; resolve the duplicate before editing.");
-    const existing = matches[0];
+    const existing = matches[0] ?? null;
+    assertAssetTarget(existing, expectedTarget);
     if (existing) {
       await patchAsset(ctx, existing._id, {
         lastValueGBP: valueGBP,
         lastPricedAt: Date.now(),
-      });
+      }, expectedTarget?.revision);
       // Refresh the live doc so the PREFERRED headline + Cash tile update now.
       await recomputeLiveDoc(ctx);
       return { created: false, id: existing._id, value: valueGBP };
@@ -1677,7 +1698,10 @@ async function findSavingsAsset(ctx: any) {
     .query("assets")
     .withIndex("by_category", (q: any) => q.eq("category", "cash"))
     .collect();
-  return rows.find((r: any) => r.label === SAVINGS_LABEL) ?? null;
+  const matches = rows.filter((r: any) => r.label === SAVINGS_LABEL);
+  if (matches.length > 1) throw new Error("Multiple savings accounts have this label; resolve the duplicate before editing.");
+  if (matches[0] && matches[0].source !== "manual") throw new Error("Savings account is not manual; review the asset before editing.");
+  return matches[0] ?? null;
 }
 
 /**
@@ -1740,6 +1764,7 @@ export const getSavingsCheckin = query({
       lastCheckinMonth: lastCheckin,
       savingsGbp: savings?.lastValueGBP ?? null,
       savingsPricedAt: savings?.lastPricedAt ?? null,
+      target: savings ? { id: savings._id, revision: savings.revision ?? 0 } : null,
     };
   },
 });
@@ -1749,17 +1774,18 @@ export const getSavingsCheckin = query({
  * Revolut savings on the 5th; it REPLACES the accrued estimate wholesale.
  */
 export const checkinSavings = mutation({
-  args: { ...hubCredentials, valueGBP: v.number() },
-  handler: async (ctx, { valueGBP, vaultToken, vaultSession }) => {
+  args: { ...hubCredentials, valueGBP: v.number(), expectedTarget: targetValidator },
+  handler: async (ctx, { valueGBP, expectedTarget, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("valueGBP", valueGBP);
     const monthKey = new Date().toISOString().slice(0, 7);
     const existing = await findSavingsAsset(ctx);
+    assertAssetTarget(existing, expectedTarget);
     if (existing) {
       await patchAsset(ctx, existing._id, {
         lastValueGBP: valueGBP,
         lastPricedAt: Date.now(),
-      });
+      }, expectedTarget?.revision);
     } else {
       await ctx.db.insert("assets", {
         category: "cash",

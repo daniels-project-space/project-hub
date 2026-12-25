@@ -67,18 +67,45 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await client.mutation(anyApi.projects.upsert,{slug:'fixture-private',name:'Synthetic protected project',status:'active',vaultSession:session});
     await client.mutation(anyApi.todos.add,{text:'Synthetic protected todo',vaultSession:session});
     const rival=new ConvexHttpClient(url);
-    await client.mutation(anyApi.wealth.checkinSavings,{valueGBP:1250,vaultSession:session});
-    const manualCash=await client.mutation(anyApi.wealth.setCashValue,{valueGBP:75.42,vaultSession:session});
+    await client.mutation(anyApi.wealth.checkinSavings,{valueGBP:1250,expectedTarget:null,vaultSession:session});
+    const manualCash=await client.mutation(anyApi.wealth.setCashValue,{valueGBP:75.42,expectedTarget:null,vaultSession:session});
     let cashRows=(await client.query(anyApi.wealth.getWealth,{vaultSession:session})).byCategory.cash.assets;
     assert.equal(cashRows.find(row=>row.label==='Savings (Revolut)').lastValueGBP,1250);
     assert.equal(cashRows.find(row=>row.label==='Cash').lastValueGBP,75.42);
-    const duplicateCash=await client.mutation(anyApi.wealth.upsertAsset,{category:'cash',label:'Cash',lastValueGBP:30,vaultSession:session});
-    await assert.rejects(client.mutation(anyApi.wealth.setCashValue,{valueGBP:99,vaultSession:session}),/Multiple manual cash accounts/);
+    await assert.rejects(client.mutation(anyApi.wealth.upsertAsset,{category:'cash',label:'Cash',lastValueGBP:30,vaultSession:session}),/already exists/);
     cashRows=(await client.query(anyApi.wealth.getWealth,{vaultSession:session})).byCategory.cash.assets;
-    assert.deepEqual(cashRows.filter(row=>row.label==='Cash').map(row=>row.lastValueGBP).sort((a,b)=>a-b),[30,75.42]);
-    for (const row of cashRows) await client.mutation(anyApi.wealth.removeAsset,{id:row._id,vaultSession:session});
-    assert.ok(manualCash.id); assert.ok(duplicateCash);
-    console.log('Disposable backend preserved the separate savings account and rejected ambiguous Cash targets.');
+    assert.deepEqual(cashRows.filter(row=>row.label==='Cash').map(row=>row.lastValueGBP),[75.42]);
+    for (const row of cashRows) await client.mutation(anyApi.wealth.removeAsset,{id:row._id,expectedRevision:row.revision,vaultSession:session});
+    assert.ok(manualCash.id);
+    console.log('Disposable backend preserved savings and rejected a duplicate Cash account.');
+    for (let i=0;i<5;i++) {
+      const creations=await Promise.allSettled([
+        client.mutation(anyApi.wealth.setCashValue,{valueGBP:10,expectedTarget:null,vaultSession:session}),
+        rival.mutation(anyApi.wealth.setCashValue,{valueGBP:11,expectedTarget:null,vaultSession:session}),
+        client.mutation(anyApi.wealth.upsertAsset,{category:'cash',label:'Cash',lastValueGBP:15,vaultSession:session}),
+      ]);
+      assert.equal(creations.filter(result=>result.status==='fulfilled').length,1);
+      const created=creations.find(result=>result.status==='fulfilled').value;
+      const id=typeof created==='string'?created:created.id;
+      const writes=await Promise.allSettled([
+        client.mutation(anyApi.wealth.upsertAsset,{id,expectedRevision:0,category:'cash',label:'Cash',lastValueGBP:12,vaultSession:session}),
+        rival.mutation(anyApi.wealth.setManualAssetValue,{id,expectedRevision:0,label:'Cash',category:'cash',valueGBP:13,vaultSession:session}),
+        client.mutation(anyApi.wealth.setCashValue,{expectedTarget:{id,revision:0},valueGBP:14,vaultSession:session}),
+        rival.mutation(anyApi.wealth.removeAsset,{id,expectedRevision:0,vaultSession:session}),
+      ]);
+      assert.equal(writes.filter(result=>result.status==='fulfilled').length,1);
+      const row=(await client.query(anyApi.wealth.getWealth,{vaultSession:session})).byCategory.cash?.assets.find(asset=>asset._id===id);
+      if(row){assert.equal(row.revision,1);assert.ok([12,13,14].includes(row.lastValueGBP));await client.mutation(anyApi.wealth.removeAsset,{id,expectedRevision:1,vaultSession:session});}
+      const savings=await Promise.allSettled([
+        client.mutation(anyApi.wealth.checkinSavings,{expectedTarget:null,valueGBP:20,vaultSession:session}),
+        rival.mutation(anyApi.wealth.checkinSavings,{expectedTarget:null,valueGBP:21,vaultSession:session}),
+        client.mutation(anyApi.wealth.upsertAsset,{category:'cash',label:'Savings (Revolut)',lastValueGBP:22,vaultSession:session}),
+      ]);
+      assert.equal(savings.filter(result=>result.status==='fulfilled').length,1);
+      const target=(await client.query(anyApi.wealth.getSavingsCheckin,{vaultSession:session})).target;
+      await client.mutation(anyApi.wealth.removeAsset,{id:target.id,expectedRevision:target.revision,vaultSession:session});
+    }
+    console.log('Five real-backend manual asset, delete, Cash-create and savings-create races preserved one winner each.');
     for (const kind of ['events','expenses']) {
       for (let i=0;i<10;i++) {
         const id=kind==='events'
@@ -146,8 +173,8 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     console.log('Ten concurrent hunt-capacity races passed without provider calls.');
     const admin=new ConvexHttpClient(url), rivalAdmin=new ConvexHttpClient(url);
     admin.setAdminAuth(key);rivalAdmin.setAdminAuth(key);
-    const revisionAsset=(await client.mutation(anyApi.wealth.setCashValue,{valueGBP:10,vaultSession:session})).id;
-    await client.mutation(anyApi.wealth.setCashValue,{valueGBP:11,vaultSession:session});
+    const revisionAsset=(await client.mutation(anyApi.wealth.setCashValue,{valueGBP:10,expectedTarget:null,vaultSession:session})).id;
+    await client.mutation(anyApi.wealth.setCashValue,{valueGBP:11,expectedTarget:{id:revisionAsset,revision:0},vaultSession:session});
     await assert.rejects(admin.mutation(anyApi.wealth._setAssetValue,{id:revisionAsset,valueGBP:99,pricedAt:1,expectedRevision:0}),/changed/);
     const revisionRace=await Promise.allSettled([
       admin.mutation(anyApi.wealth._setAssetValue,{id:revisionAsset,valueGBP:12,pricedAt:2,expectedRevision:1}),
