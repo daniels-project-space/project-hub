@@ -210,8 +210,8 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     }
     for (let i = 0; i < 5; i++) {
       const raceTrip = await client.mutation(anyApi.trips.create,{title:`Leg race ${i}`,vaultSession});
-      const from = await client.mutation(anyApi.tripExtras.addLeg,{tripId:raceTrip,city:'A',lat:1,lng:2,vaultSession});
-      const to = await client.mutation(anyApi.tripExtras.addLeg,{tripId:raceTrip,city:'B',lat:3,lng:4,vaultSession});
+      const from = await client.mutation(anyApi.tripExtras.addLeg,{tripId:raceTrip,operationId:crypto.randomUUID(),city:'A',lat:1,lng:2,vaultSession});
+      const to = await client.mutation(anyApi.tripExtras.addLeg,{tripId:raceTrip,operationId:crypto.randomUUID(),city:'B',lat:3,lng:4,vaultSession});
       await client.mutation(anyApi.tripExtras.updateLeg,{legId:to,expectedRevision:0,patch:{transportMode:'car'},vaultSession});
       const attempts = await Promise.allSettled([
         client.mutation(anyApi.tripExtras.updateLeg,{legId:to,expectedRevision:1,patch:{transportMode:'train'},vaultSession}),
@@ -222,6 +222,30 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       if (attempts[0].status === 'fulfilled') { assert.equal(leg.transportMode,'train'); assert.equal(leg.routeDurationText,undefined); }
       else { assert.equal(leg.transportMode,'car'); assert.equal(leg.routeDurationText,'old'); }
       await client.mutation(anyApi.trips.remove,{tripId:raceTrip,vaultSession});
+    }
+    for (let i = 0; i < 5; i++) {
+      const op = crypto.randomUUID();
+      const args = {tripId:trip,city:`Replay ${i}`,operationId:op,vaultSession};
+      const [a,b] = await Promise.all([client.mutation(anyApi.tripExtras.addLeg,args),client.mutation(anyApi.tripExtras.addLeg,args)]);
+      assert.equal(a,b);
+      assert.equal((await client.query(anyApi.tripExtras.listLegs,{tripId:trip,vaultSession})).filter(leg=>leg._id===a).length,1);
+      await assert.rejects(client.mutation(anyApi.tripExtras.addLeg,{...args,city:'Changed'}),/identity already used/);
+      await client.mutation(anyApi.tripExtras.removeLeg,{legId:a,expectedRevision:0,vaultSession});
+      assert.equal(await client.mutation(anyApi.tripExtras.addLeg,args),a);
+    }
+    for (let i = 0; i < 10; i++) {
+      const args = {tripId:trip,city:`Cancel race ${i}`,operationId:crypto.randomUUID(),vaultSession};
+      const [add, cancel] = await Promise.allSettled([client.mutation(anyApi.tripExtras.addLeg,args),client.mutation(anyApi.tripExtras.cancelLegAdd,args)]);
+      assert.equal(cancel.status,'fulfilled');
+      if (cancel.value.status === 'added') {
+        assert.equal(add.status,'fulfilled'); assert.equal(cancel.value.legId,add.value);
+        assert.equal((await client.query(anyApi.tripExtras.listLegs,{tripId:trip,vaultSession})).filter(leg=>leg._id===add.value).length,1);
+        await client.mutation(anyApi.tripExtras.removeLeg,{legId:add.value,expectedRevision:0,vaultSession});
+      } else {
+        assert.equal(cancel.value.status,'cancelled'); assert.equal(add.status,'rejected');
+        await assert.rejects(client.mutation(anyApi.tripExtras.addLeg,args),/cancelled/);
+      }
+      await assert.rejects(client.mutation(anyApi.tripExtras.cancelLegAdd,{tripId:trip,city:'Unauthenticated',operationId:crypto.randomUUID()}),/Vault authentication required/);
     }
     const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
     assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);
@@ -294,7 +318,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await client.mutation(anyApi.trips.updateItem, { itemId, patch: { title: 'Changed', link: '' }, vaultSession });
     assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: false });
     const todoId = await client.mutation(anyApi.tripExtras.addTodo,{tripId:trip,text:'Fixture',operationId:'fixture-operation-123456',expectedRevision:0,vaultSession});
-    const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,city:'Fixture',vaultSession});
+    const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,operationId:crypto.randomUUID(),city:'Fixture',vaultSession});
     const flightId = await client.mutation(anyApi.tripExtras.addFlight,{tripId:trip,segments:[],vaultSession});
     const stayId = await client.mutation(anyApi.tripExtras.saveStay,{tripId:trip,name:'Fixture',vaultSession});
     for (const [fn,args] of [[anyApi.trips.list,{}],[anyApi.trips.getBudget,{tripId:trip}],[anyApi.trips.getItineraryVersion,{tripId:trip}],[anyApi.trips.getFull,{tripId:trip}],[anyApi.tripExtras.listTodos,{tripId:trip}],[anyApi.tripExtras.getTodosState,{tripId:trip}],[anyApi.tripExtras.listLegs,{tripId:trip}],[anyApi.tripExtras.listFlights,{tripId:trip}],[anyApi.tripExtras.listStays,{tripId:trip}],[anyApi.travelCache.getCachedStays,{city:'Fixture',checkIn:'2030-01-01',checkOut:'2030-01-02'}]]) {

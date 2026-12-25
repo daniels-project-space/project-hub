@@ -23,6 +23,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { useHubAction, useHubMutation, useHubQuery } from "@/lib/hub-react";
+import { useAddTripLeg } from "./use-add-trip-leg";
 import {
   MapPin,
   Plane,
@@ -143,7 +144,7 @@ function TransportConnector({
 // ── Legs (multi-destination) ────────────────────────────────────────────────
 export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
   const { data: legs, error: legsError } = useHubQuery(api.tripExtras.listLegs, { tripId });
-  const addLeg = useMutation(api.tripExtras.addLeg);
+  const legAdd = useAddTripLeg(tripId, "editor");
   const updateLeg = useHubMutation(api.tripExtras.updateLeg);
   const removeLeg = useHubMutation(api.tripExtras.removeLeg);
   const reorderLegs = useHubMutation(api.tripExtras.reorderLegs);
@@ -179,31 +180,17 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
 
   const handleAdd = async () => {
     const q = city.trim();
-    if (!q || busy) return;
-    setBusy(true);
-    setErr(null);
+    if (!q || busy || !legAdd.ready || legAdd.pending || legAdd.busy) return;
+    setBusy(true); setErr(null);
     try {
-      const geo = await geocodePlace(q);
-      await addLeg({
-        tripId,
-        city: geo?.name || q,
-        lat: geo?.lat,
-        lng: geo?.lng,
-        countryCode: geo?.countryCode || undefined,
-      });
-      setCity("");
-    } catch {
-      setErr("Couldn’t resolve that place — added without coords.");
-      // Best-effort: still record the city so the leg exists.
-      try {
-        await addLeg({ tripId, city: q });
-        setCity("");
-      } catch {
-        /* give up silently */
+      let geo: Awaited<ReturnType<typeof geocodePlace>> = null;
+      try { geo = await geocodePlace(q); } catch { /* The city can still be saved without coordinates. */ }
+      const saved = await legAdd.start({ city: geo?.name || q, lat: geo?.lat, lng: geo?.lng, countryCode: geo?.countryCode || undefined });
+      if (saved) {
+        setCity(current => current.trim() === q ? "" : current);
+        if (!geo) setErr("Place saved without coordinates.");
       }
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
   const move = (i: number, dir: -1 | 1) => {
@@ -315,7 +302,7 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
         <button
           type="button"
           onClick={() => void handleAdd()}
-          disabled={busy || !city.trim()}
+          disabled={busy || legAdd.busy || !legAdd.ready || !!legAdd.pending || !city.trim()}
           className={btnAccent}
         >
           {busy ? (
@@ -326,6 +313,8 @@ export function TripLegs({ tripId }: { tripId: Id<"trips"> }) {
           Add
         </button>
       </div>
+      {legAdd.notice && <p role="status" className="mt-1 text-[10px] text-amber-400/80">{legAdd.notice}</p>}
+      {legAdd.pending && <p role="status" className="mt-1 text-[10px] text-amber-400/80">Pending stop: {legAdd.pending.city}. <button type="button" className="underline" disabled={!legAdd.ready || legAdd.busy} onClick={() => void legAdd.retry()}>Retry the same stop</button> <button type="button" className="underline" disabled={!legAdd.ready || legAdd.busy} onClick={() => void legAdd.stopRetrying()}>Check and stop retrying</button></p>}
       {err && <p className="mt-1 text-[10px] text-amber-400/80">{err}</p>}
     </div>
   );

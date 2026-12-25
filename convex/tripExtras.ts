@@ -190,28 +190,54 @@ export const listLegs = query({
   },
 });
 
-/** Append a leg. order auto-assigned as max+1 within the trip. */
+const legAddArgs = {
+  tripId: v.id("trips"), operationId: v.optional(v.string()), city: v.string(),
+  lat: v.optional(v.number()), lng: v.optional(v.number()), countryCode: v.optional(v.string()),
+  arriveDate: v.optional(v.string()), departDate: v.optional(v.string()),
+};
+type LegAddInput = { tripId: Id<"trips">; city: string; lat?: number; lng?: number; countryCode?: string; arriveDate?: string; departDate?: string };
+async function legAddFingerprint(args: LegAddInput) {
+  assertFinite("lat", args.lat); assertFinite("lng", args.lng);
+  const input = JSON.stringify([args.tripId, args.city, args.lat ?? null, args.lng ?? null, args.countryCode ?? null, args.arriveDate ?? null, args.departDate ?? null]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function legAddReceipt(ctx: MutationCtx, operationId: string | undefined, args: LegAddInput) {
+  if (!operationId || !/^[A-Za-z0-9_-]{16,128}$/.test(operationId)) throw new Error("Invalid stop operation identity.");
+  const fingerprint = await legAddFingerprint(args);
+  const previous = await ctx.db.query("tripLegAddOperations").withIndex("by_operation", q => q.eq("operationId", operationId)).unique();
+  if (previous && (previous.tripId !== args.tripId || previous.fingerprint !== fingerprint)) throw new Error("Stop operation identity already used.");
+  return { operationId, fingerprint, previous };
+}
+
+/** Append once for each operation identity, even after a lost response. */
 export const addLeg = mutation({
-  args: { ...hubCredentials,
-    tripId: v.id("trips"),
-    city: v.string(),
-    lat: v.optional(v.number()),
-    lng: v.optional(v.number()),
-    countryCode: v.optional(v.string()),
-    arriveDate: v.optional(v.string()),
-    departDate: v.optional(v.string()),
-  },
-  handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"tripLegs">> => {
+  args: { ...hubCredentials, ...legAddArgs },
+  handler: async (ctx, { vaultToken, vaultSession, operationId, ...args }): Promise<Id<"tripLegs">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const receipt = await legAddReceipt(ctx, operationId, args);
+    if (receipt.previous) {
+      if (receipt.previous.state === "cancelled" || !receipt.previous.legId) throw new Error("Stop request was cancelled.");
+      return receipt.previous.legId;
+    }
     await requireTrip(ctx, args.tripId);
-    assertFinite("lat", args.lat);
-    assertFinite("lng", args.lng);
-    const existing = await ctx.db
-      .query("tripLegs")
-      .withIndex("by_trip", (q) => q.eq("tripId", args.tripId))
-      .collect();
+    const existing = await ctx.db.query("tripLegs").withIndex("by_trip", q => q.eq("tripId", args.tripId)).collect();
     const maxOrder = existing.reduce((m, l) => Math.max(m, l.order), -1);
-    return await ctx.db.insert("tripLegs", { ...args, order: maxOrder + 1 });
+    const legId = await ctx.db.insert("tripLegs", { ...args, order: maxOrder + 1 });
+    await ctx.db.insert("tripLegAddOperations", { operationId: receipt.operationId, tripId: args.tripId, fingerprint: receipt.fingerprint, state: "added", legId, createdAt: Date.now() });
+    return legId;
+  },
+});
+
+/** Atomically fence a pending add, or report that it already committed. */
+export const cancelLegAdd = mutation({
+  args: { ...hubCredentials, ...legAddArgs },
+  handler: async (ctx, { vaultToken, vaultSession, operationId, ...args }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const receipt = await legAddReceipt(ctx, operationId, args);
+    if (receipt.previous) return receipt.previous.state === "added" ? { status: "added" as const, legId: receipt.previous.legId } : { status: "cancelled" as const };
+    await ctx.db.insert("tripLegAddOperations", { operationId: receipt.operationId, tripId: args.tripId, fingerprint: receipt.fingerprint, state: "cancelled", createdAt: Date.now() });
+    return { status: "cancelled" as const };
   },
 });
 

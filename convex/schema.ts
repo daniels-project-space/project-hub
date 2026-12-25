@@ -436,6 +436,13 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_operation", ["operationId"]),
 
+  // Retention and deletion policy must be resolved before production rollout.
+  tripLegAddOperations: defineTable({
+    operationId: v.string(), tripId: v.id("trips"), fingerprint: v.string(),
+    state: v.union(v.literal("added"), v.literal("cancelled")),
+    legId: v.optional(v.id("tripLegs")), createdAt: v.number(),
+  }).index("by_operation", ["operationId"]),
+
   // Multi-destination legs (ordered stops within one trip). `order` is the sort
   // key. Coordinates/country/dates optional so a leg can exist with just a city.
   tripLegs: defineTable({

@@ -30,8 +30,9 @@ import {
   Search,
   Loader2,
 } from "lucide-react";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery } from "convex/react";
 import { useHubMutation, useHubQuery } from "@/lib/hub-react";
+import { useAddTripLeg } from "./use-add-trip-leg";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
@@ -112,7 +113,6 @@ export function TripJourney({
     | undefined;
 
   const [focusId, setFocusId] = useState<string | null>(null);
-  const addLeg = useMutation(api.tripExtras.addLeg);
   const removeLeg = useHubMutation(api.tripExtras.removeLeg);
   const [legError, setLegError] = useState<string | null>(null);
 
@@ -316,17 +316,7 @@ export function TripJourney({
                 )}
               </span>
             ))}
-            <AddStop
-              onAdd={(place) =>
-                void addLeg({
-                  tripId,
-                  city: place.name,
-                  lat: place.lat,
-                  lng: place.lng,
-                  countryCode: place.countryCode,
-                })
-              }
-            />
+            <AddJourneyStop key={tripId} tripId={tripId} />
           </div>
         )}
 
@@ -409,7 +399,16 @@ export function TripJourney({
 }
 
 // Compact place-search chip to drop a new stop onto the route.
-function AddStop({ onAdd }: { onAdd: (p: GeoPlace) => void }) {
+export function AddJourneyStop({ tripId }: { tripId: Id<"trips"> }) {
+  const legAdd = useAddTripLeg(tripId, "journey");
+  return <>
+    <AddStop disabled={!legAdd.ready || legAdd.busy || !!legAdd.pending} onAdd={place => legAdd.start({ city: place.name, lat: place.lat, lng: place.lng, countryCode: place.countryCode })} />
+    {legAdd.notice && <span role="status" className="text-[10px] text-amber-400/80">{legAdd.notice}</span>}
+    {legAdd.pending && <span role="status" className="text-[10px] text-amber-400/80">Pending stop: {legAdd.pending.city}. <button type="button" className="underline" disabled={!legAdd.ready || legAdd.busy} onClick={() => void legAdd.retry()}>Retry the same stop</button> <button type="button" className="underline" disabled={!legAdd.ready || legAdd.busy} onClick={() => void legAdd.stopRetrying()}>Check and stop retrying</button></span>}
+  </>;
+}
+
+function AddStop({ onAdd, disabled }: { onAdd: (p: GeoPlace) => Promise<boolean>; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<GeoPlace[]>([]);
@@ -436,6 +435,7 @@ function AddStop({ onAdd }: { onAdd: (p: GeoPlace) => void }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
+        disabled={disabled}
         className="flex items-center gap-1 rounded-full border border-dashed border-brass/40 px-2 py-0.5 font-mono text-[10px] text-brass hover:bg-brass/10 transition-colors"
       >
         <Plus className="h-2.5 w-2.5" /> add stop
@@ -463,11 +463,9 @@ function AddStop({ onAdd }: { onAdd: (p: GeoPlace) => void }) {
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  onAdd(h);
-                  setOpen(false);
-                  setQ("");
-                  setHits([]);
+                disabled={disabled}
+                onClick={async () => {
+                  if (await onAdd(h)) { setOpen(false); setQ(""); setHits([]); }
                 }}
                 className="flex w-full items-baseline gap-1.5 px-2.5 py-1.5 text-left hover:bg-brass/10 transition-colors"
               >

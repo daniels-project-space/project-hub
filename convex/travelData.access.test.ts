@@ -54,7 +54,7 @@ describe("private travel data authorization", () => {
     const tripId = await c.mutation(api.trips.create, { title: "Owner fixture", vaultSession });
     const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
     const itemId = await c.mutation(api.trips.addItem, { tripId, dayId, kind: "place", title: "Fixture", vaultSession });
-    const legId = await c.mutation(api.tripExtras.addLeg, { tripId, city: "Fixture", vaultSession });
+    const legId = await c.mutation(api.tripExtras.addLeg, { tripId, city: "Fixture", operationId: "synthetic-leg-fixture-001", vaultSession });
     const stayId = await c.mutation(api.tripExtras.saveStay, { tripId, name: "Fixture", vaultSession });
     for (const row of [await c.run(async (ctx) => ctx.db.get(tripId)), await c.run(async (ctx) => ctx.db.get(dayId)), await c.run(async (ctx) => ctx.db.get(itemId)), await c.run(async (ctx) => ctx.db.get(legId)), await c.run(async (ctx) => ctx.db.get(stayId))]) {
       expect(row).not.toHaveProperty("vaultSession");

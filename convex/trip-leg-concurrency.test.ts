@@ -10,9 +10,9 @@ async function fixture() {
   vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
   const c = convexTest(schema, modules), vaultSession = createVaultSession();
   const tripId = await c.mutation(api.trips.create, { title: "Synthetic trip", vaultSession });
-  const a = await c.mutation(api.tripExtras.addLeg, { tripId, city: "A", lat: 1, lng: 2, vaultSession });
-  const b = await c.mutation(api.tripExtras.addLeg, { tripId, city: "B", lat: 3, lng: 4, vaultSession });
-  const d = await c.mutation(api.tripExtras.addLeg, { tripId, city: "C", lat: 5, lng: 6, vaultSession });
+  const a = await c.mutation(api.tripExtras.addLeg, { tripId, operationId: "synthetic-leg-A-000000", city: "A", lat: 1, lng: 2, vaultSession });
+  const b = await c.mutation(api.tripExtras.addLeg, { tripId, operationId: "synthetic-leg-B-000000", city: "B", lat: 3, lng: 4, vaultSession });
+  const d = await c.mutation(api.tripExtras.addLeg, { tripId, operationId: "synthetic-leg-C-000000", city: "C", lat: 5, lng: 6, vaultSession });
   return { c, vaultSession, tripId, a, b, d };
 }
 const route = { duration: "20 min", distance: "5 km", polyline: "synthetic" };
