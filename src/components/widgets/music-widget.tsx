@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "convex/react";
+import { useHubQuery } from "@/lib/hub-react";
 import { Music, Maximize2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { WidgetSlot } from "../widget-slot";
@@ -31,7 +31,7 @@ function fmtDay(ts: number): string {
 }
 
 export function MusicWidget() {
-  const ai = useQuery(api.wealth.getAiIncome);
+  const { data: ai, error } = useHubQuery(api.wealth.getAiIncome);
   const [expanded, setExpanded] = useState(false);
 
   const expandAction = ai ? (
@@ -45,6 +45,13 @@ export function MusicWidget() {
     </button>
   ) : undefined;
 
+  if (error) {
+    return (
+      <WidgetSlot size="small" label="AI Music Income">
+        <p role="alert" className="p-4 text-sm text-paper-faint">{error} <a className="underline" href="/vault">Open vault</a></p>
+      </WidgetSlot>
+    );
+  }
   if (ai === undefined) {
     return (
       <WidgetSlot size="small" label="AI Music Income">

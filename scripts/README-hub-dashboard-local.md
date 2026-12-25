@@ -13,3 +13,5 @@ The test checks anonymous access, an HTTP-only synthetic session, live two-tab u
 Run the same way with `npm run test:hub-calendar-expenses-local` to exercise the real calendar and expenses widgets in two tabs, including locked/loading states, create/edit/delete, uncertain responses and fixture records that commit before their responses are replaced. It also checks 40 simultaneous update/update and update/delete races on the disposable backend, and verifies that both widgets retain a stale draft when a separate authenticated client commits a newer value. This second fixture omits unrelated dashboard providers and is not a full-application test.
 
 The same fixture seeds a synthetic daily-idea record directly into the disposable backend, then checks both idea widgets are locked when anonymous, display the record in two signed-in tabs, and clear it on sign-out. It does not invoke the daily generator or any external provider.
+
+It also seeds fictional music-income figures into that backend and checks anonymous denial, display in both authenticated tabs, and removal on sign-out. It does not poll music-house or any external provider.
