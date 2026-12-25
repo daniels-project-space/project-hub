@@ -126,7 +126,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await until(()=>second.eval(`document.body.innerText.includes('Newer remote value')`),'remote edit in second tab',300);
     assert.equal(await first.eval(`document.querySelector('li input[type="text"]').value`),'My conflict draft');
     await first.eval(`document.querySelector('li input[type="text"]').blur()`);
-    await until(()=>first.eval(`document.body.innerText.includes('My conflict draft')&&document.body.innerText.includes('expense change could not be confirmed')`),'stale draft preserved after rejected save',300);
+    await until(()=>first.eval(`document.body.innerText.includes('My conflict draft')&&document.body.innerText.includes('This expense changed elsewhere')`),'stale draft preserved after rejected save',300);
     const conflictRow=(await client.query(anyApi.expenses.list,{vaultSession:session})).find(x=>x._id===conflictId);
     assert.equal(conflictRow.name,'Newer remote value');assert.equal(conflictRow.revision,1);
     await client.mutation(anyApi.expenses.remove,{id:conflictId,expectedRevision:1,vaultSession:session});
@@ -214,7 +214,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await rival.mutation(anyApi.events.update,{id:meeting._id,expectedRevision:0,title:'Newer calendar value',vaultSession:session});
     await until(()=>second.eval(`document.body.innerText.includes('Newer calendar value')`),'remote calendar edit in second tab',300);
     await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);
-    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]')?.value==='My calendar draft'&&document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'stale calendar draft retained',300);
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]')?.value==='My calendar draft'&&document.querySelector('[role="dialog"]').innerText.includes('This event changed elsewhere')`),'stale calendar draft retained',300);
     const currentMeeting=(await client.query(anyApi.events.list,{vaultSession:session})).find(x=>x._id===meeting._id);
     assert.equal(currentMeeting.title,'Newer calendar value');assert.equal(currentMeeting.revision,1);
     await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);

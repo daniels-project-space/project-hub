@@ -1,6 +1,6 @@
 import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference } from "convex/server";
-import { convexToJson } from "convex/values";
+import { ConvexError, convexToJson } from "convex/values";
 import { NextRequest, NextResponse } from "next/server";
 import { allowedHubFunction } from "@/lib/hub-transport-contract";
 import { boundedHubBody, decodeHubArgs, hasJsonContentType, sameHubOrigin } from "@/lib/hub-transport-server";
@@ -34,7 +34,12 @@ export async function POST(request: NextRequest) {
       ? await client.mutation(makeFunctionReference<"mutation">(name), callArgs)
       : await client.action(makeFunctionReference<"action">(name), callArgs);
     return NextResponse.json({ result: convexToJson(result) }, { headers });
-  } catch {
+  } catch (failure) {
+    const revisionCalls = ["events:update", "events:remove", "expenses:update", "expenses:remove"];
+    if (kind === "mutation" && revisionCalls.includes(name) && failure instanceof ConvexError &&
+        failure.data && typeof failure.data === "object" && !Array.isArray(failure.data) && failure.data.code === "HUB_REVISION_CONFLICT") {
+      return NextResponse.json({ code: "HUB_REVISION_CONFLICT", error: "This item changed elsewhere. Review the current item before trying again." }, { status: 409, headers });
+    }
     // The operation may have committed even if the response was lost. Never retry here.
     return error(502, "The operation could not be confirmed. Check its current state before trying again.");
   }

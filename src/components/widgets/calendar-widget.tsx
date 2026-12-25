@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef } from "react";
 import { useHubQuery, useHubMutation } from "@/lib/hub-react";
+import { HubConflictError } from "@/lib/hub-realtime-client";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
@@ -634,8 +635,8 @@ export function CalendarWidget() {
       }
       // Return to month view if we came from it, else close
       setSheet({ kind: "month" });
-    } catch {
-      setOperationError("The calendar change could not be confirmed. Check the calendar before trying again.");
+    } catch (error) {
+      setOperationError(error instanceof HubConflictError ? "This event changed elsewhere. Copy your draft, then close and reopen the event to review the current version." : "The calendar change could not be confirmed. Check the calendar before trying again.");
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -651,8 +652,8 @@ export function CalendarWidget() {
     try {
       await removeEvent({ id: sheet.event._id, expectedRevision: sheet.event.revision ?? 0 });
       setSheet({ kind: "month" });
-    } catch {
-      setOperationError("The calendar change could not be confirmed. Check the calendar before trying again.");
+    } catch (error) {
+      setOperationError(error instanceof HubConflictError ? "This event changed elsewhere. Copy your draft, then close and reopen the event to review the current version." : "The calendar change could not be confirmed. Check the calendar before trying again.");
     } finally {
       savingRef.current = false;
       setSaving(false);

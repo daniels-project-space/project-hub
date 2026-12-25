@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { ConvexError } from "convex/values";
 import { createVaultSession, VAULT_SESSION_COOKIE } from "@/lib/vault-control";
 const fake = vi.hoisted(() => ({ mutation: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => "fixture-id"), action: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => null), constructed: vi.fn() }));
 vi.mock("convex/browser", () => ({ ConvexHttpClient: class {
@@ -19,6 +20,20 @@ function request(value: unknown, session?: string, origin = "https://hub.example
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); fake.mutation.mockReset().mockResolvedValue("fixture-id"); fake.action.mockReset().mockResolvedValue(null); });
 
 describe("authenticated Hub operation transport", () => {
+  it("reports only a recognized revision conflict as confirmed, without exposing error details", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210");
+    const session = createVaultSession();
+    const event = { kind: "mutation", name: "events:update", args: { id: "fixture", expectedRevision: 0 } };
+    fake.mutation.mockRejectedValueOnce(new ConvexError({ code: "HUB_REVISION_CONFLICT", secret: "must-not-leak" }));
+    const conflict = await POST(request(event, session));
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ code: "HUB_REVISION_CONFLICT", error: "This item changed elsewhere. Review the current item before trying again." });
+    fake.mutation.mockRejectedValueOnce(new ConvexError({ code: "HUB_REVISION_CONFLICT" }));
+    expect((await POST(request(body, session))).status).toBe(502);
+    fake.mutation.mockRejectedValueOnce(new Error("HUB_REVISION_CONFLICT"));
+    expect((await POST(request(event, session))).status).toBe(502);
+  });
   it("rejects unauthorized, cross-origin, non-allowlisted and supplied-credential calls before connecting", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     vi.stubEnv("NEXT_PUBLIC_CONVEX_URL", "http://127.0.0.1:3210");

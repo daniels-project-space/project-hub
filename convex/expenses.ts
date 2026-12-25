@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
 
 const credentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
@@ -75,7 +75,7 @@ export const update = mutation({
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const current = await ctx.db.get(id);
     if (!current || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || (current.revision ?? 0) !== expectedRevision || expectedRevision >= Number.MAX_SAFE_INTEGER) {
-      throw new Error("Expense changed or is no longer available. Review the current expense before retrying.");
+      throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
     }
     assertFinite("amountGBP", amountGBP);
     assertFinite("dueDay", dueDay);
@@ -94,7 +94,7 @@ export const remove = mutation({
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const current = await ctx.db.get(id);
     if (!current || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || (current.revision ?? 0) !== expectedRevision) {
-      throw new Error("Expense changed or is no longer available. Review the current expense before retrying.");
+      throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
     }
     await ctx.db.delete(id);
   },

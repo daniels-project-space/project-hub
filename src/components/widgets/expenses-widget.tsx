@@ -3,6 +3,7 @@
 import { useState, useMemo, useRef, useCallback } from "react";
 import { Receipt, Plus, Trash2, Maximize2, Repeat } from "lucide-react";
 import { useHubQuery, useHubMutation } from "@/lib/hub-react";
+import { HubConflictError } from "@/lib/hub-realtime-client";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { WidgetSlot } from "../widget-slot";
@@ -130,7 +131,7 @@ export function ExpensesWidget() {
     if (active.current.has(key)) { setOperationError("An expense change is already in progress."); return false; }
     active.current.add(key); setOperationError(undefined);
     try { await operation(); return true; }
-    catch { setOperationError("The expense change could not be confirmed. Check your expenses before trying again."); return false; }
+    catch (error) { setOperationError(error instanceof HubConflictError ? "This expense changed elsewhere. Review the current value before trying again; copy any draft before reloading." : "The expense change could not be confirmed. Check your expenses before trying again."); return false; }
     finally { active.current.delete(key); }
   }, []);
   const saveExpense = useCallback((args: ExpenseUpdate) => perform(String(args.id), () => updateExpense(args)), [perform, updateExpense]);

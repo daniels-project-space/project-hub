@@ -1,11 +1,19 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HubRealtimeClient } from "./hub-realtime-client";
+import { HubConflictError, HubRealtimeClient } from "./hub-realtime-client";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const flush = async () => { for (let i=0; i<5; i++) await Promise.resolve(); };
 
 describe("Hub realtime client", () => {
+  it("distinguishes confirmed revision conflicts from uncertain failures without retrying", async () => {
+    const fetch = vi.fn(async () => Response.json({ code: "HUB_REVISION_CONFLICT", error: "Changed" }, { status: 409 }));
+    vi.stubGlobal("fetch", fetch);
+    const client = new HubRealtimeClient();
+    await expect(client.call("mutation", "events:update", { id: "fixture", expectedRevision: 0 })).rejects.toBeInstanceOf(HubConflictError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    client.dispose();
+  });
   it("deduplicates queries, multiplexes subscriptions and clears values on sign-out", async () => {
     vi.useFakeTimers();
     let controller!: ReadableStreamDefaultController<Uint8Array>;

@@ -5,6 +5,10 @@ type HubArgs = Record<string, Value | undefined>;
 export type HubSnapshot = { value?: Value; error?: string; ready: boolean };
 type Entry = { id: string; name: string; args: JSONValue; snapshot: HubSnapshot; listeners: Set<(snapshot: HubSnapshot) => void> };
 
+export class HubConflictError extends Error {
+  constructor() { super("This item changed elsewhere."); this.name = "HubConflictError"; }
+}
+
 /** One connection per mounted Hub client; all active queries share it. */
 export class HubRealtimeClient {
   private entries = new Map<string, Entry>();
@@ -59,8 +63,9 @@ export class HubRealtimeClient {
     try {
       response = await fetch("/api/vault/hub/call", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, name, args: convexToJson(args) }) });
     } catch { throw new Error("The operation could not be confirmed. Check its current state before trying again."); }
-    let body: { result?: JSONValue; error?: string };
+    let body: { result?: JSONValue; error?: string; code?: string };
     try { body = await response.json(); } catch { throw new Error("The operation could not be confirmed. Check its current state before trying again."); }
+    if (response.status === 409 && body.code === "HUB_REVISION_CONFLICT") throw new HubConflictError();
     if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "The operation could not be confirmed. Check its current state before trying again.");
     if (!("result" in body)) throw new Error("The operation could not be confirmed. Check its current state before trying again.");
     return jsonToConvex(body.result!);
