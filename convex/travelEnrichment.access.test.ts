@@ -20,7 +20,7 @@ describe("place enrichment concurrency", () => {
       await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
       let release!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
-      const fetchMock = vi.fn(async () => { await gate; return Response.json({ candidates: [] }); });
+      const fetchMock = vi.fn(async () => { await gate; return Response.json({ status: "ZERO_RESULTS", candidates: [] }); });
       vi.stubGlobal("fetch", fetchMock);
       const invoke = (entry: "public" | "internal") => entry === "public"
         ? c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })
@@ -47,8 +47,8 @@ describe("place enrichment concurrency", () => {
     let step = 0;
     const fetchMock = vi.fn(async () => {
       step++;
-      if (step === 1) return Response.json({ candidates: [{ place_id: "synthetic-place" }] });
-      if (step === 2) return Response.json({ result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
+      if (step === 1) return Response.json({ status: "OK", candidates: [{ place_id: "synthetic-place" }] });
+      if (step === 2) return Response.json({ status: "OK", result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
       return new Response("synthetic image bytes", { headers: { "content-type": "image/png" } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -84,6 +84,82 @@ describe("place enrichment concurrency", () => {
     expect((await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession }))?.phase).toBe("provider_started");
     expect(await c.mutation(api.trips.clearPreparedPlaceEnrichment, { tripId, expectedRunId: runId, vaultSession })).toBe(false);
   });
+
+  for (const entry of ["public", "internal"] as const) {
+    for (const failure of ["quota", "missing-status", "http", "bad-candidates", "inconsistent-zero", "details-denied", "bad-details", "bad-photo", "bad-image", "empty-image"] as const) {
+      it(`holds ${failure} provider responses without saving a false result through the ${entry} path`, async () => {
+        vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+        vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+        vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+        const c = convexTest(schema, modules), vaultSession = createVaultSession();
+        const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+        const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+        await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+        await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+        let step = 0;
+        const fetchMock = vi.fn(async () => {
+          step++;
+          if (step === 1 && failure === "quota") return Response.json({ status: "OVER_QUERY_LIMIT", candidates: [] });
+          if (step === 1 && failure === "missing-status") return Response.json({ candidates: [] });
+          if (step === 1 && failure === "http") return new Response("error", { status: 503 });
+          if (step === 1 && failure === "bad-candidates") return Response.json({ status: "OK", candidates: [{}] });
+          if (step === 1 && failure === "inconsistent-zero") return Response.json({ status: "ZERO_RESULTS", candidates: [{ place_id: "synthetic-place" }] });
+          if (step === 1) return Response.json({ status: "OK", candidates: [{ place_id: "synthetic-place" }] });
+          if (step === 2 && failure === "details-denied") return Response.json({ status: "REQUEST_DENIED" });
+          if (step === 2 && failure === "bad-details") return Response.json({ status: "OK", result: [] });
+          if (step === 2) return Response.json({ status: "OK", result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
+          if (failure === "bad-image") return new Response("invalid", { headers: { "content-type": "text/plain" } });
+          if (failure === "empty-image") return new Response("", { headers: { "content-type": "image/png" } });
+          return new Response("invalid", { status: 403, headers: { "content-type": "text/plain" } });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const run = entry === "public" ? c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession }) : c.action(internal.travelActions.enrichTripPlacesInternal, { tripId });
+        expect(await run).toEqual({ enriched: 0, reason: "enrichment outcome needs review" });
+        const item = (await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0];
+        expect(item?.link).toBeUndefined(); expect(item?.image).toBeUndefined();
+        expect((await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession }))?.phase).toBe("provider_started");
+        const calls = fetchMock.mock.calls.length;
+        expect((await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId })).reason).toBe("enrichment already in progress");
+        expect(fetchMock).toHaveBeenCalledTimes(calls);
+      });
+    }
+  }
+
+  for (const entry of ["public", "internal"] as const) {
+    it(`preserves the Maps fallback for a genuine no-result search through the ${entry} path`, async () => {
+      vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+      vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40)); vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+      const c = convexTest(schema, modules), vaultSession = createVaultSession();
+      const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+      const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+      await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+      await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+      const fetchMock = vi.fn(async () => Response.json({ status: "ZERO_RESULTS", candidates: [] })); vi.stubGlobal("fetch", fetchMock);
+      const result = entry === "public" ? await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession }) : await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId });
+      expect(result).toEqual({ enriched: 1 }); expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect((await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0].link).toContain("google.com/maps/search");
+      expect(await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession })).toBeNull();
+    });
+  }
+
+  for (const status of ["ZERO_RESULTS", "NOT_FOUND"] as const) {
+    it(`keeps a genuine ${status} detail lookup as a useful Maps fallback`, async () => {
+      vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+      vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40)); vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+      const c = convexTest(schema, modules), vaultSession = createVaultSession();
+      const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+      const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+      await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+      await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+      let step = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => ++step === 1
+        ? Response.json({ status: "OK", candidates: [{ place_id: "synthetic-place" }] })
+        : Response.json({ status })));
+      expect(await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })).toEqual({ enriched: 1 });
+      expect((await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0].link).toContain("google.com/maps/search");
+      expect(await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession })).toBeNull();
+    });
+  }
 
   it("holds an uncertain provider failure and does not issue another lookup", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
@@ -146,7 +222,7 @@ describe("place enrichment concurrency", () => {
           else if (edit === "address") await c.mutation(api.trips.updateItem, { itemId, patch: { address: "Updated address" }, vaultSession });
           else if (edit === "kind") await c.mutation(api.trips.updateItem, { itemId, patch: { kind: "transport" }, vaultSession });
           else await c.mutation(api.trips.removeItem, { itemId, vaultSession });
-          return Response.json({ candidates: [] });
+          return Response.json({ status: "ZERO_RESULTS", candidates: [] });
         }));
         const result = entry === "public"
           ? await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })
@@ -171,9 +247,9 @@ describe("place enrichment concurrency", () => {
         step += 1;
         if (step === 1) {
           await c.mutation(api.trips.updateItem, { itemId, patch: { link: "https://owner.example/place" }, vaultSession });
-          return Response.json({ candidates: [{ place_id: "synthetic-place" }] });
+          return Response.json({ status: "OK", candidates: [{ place_id: "synthetic-place" }] });
         }
-        if (step === 2) return Response.json({ result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
+        if (step === 2) return Response.json({ status: "OK", result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
         return new Response("synthetic image bytes", { headers: { "content-type": "image/png" } });
       }));
       const result = entry === "public"
@@ -199,8 +275,8 @@ describe("place enrichment concurrency", () => {
       let step = 0;
       vi.stubGlobal("fetch", vi.fn(async () => {
         step += 1;
-        if (step === 1) return Response.json({ candidates: [{ place_id: "synthetic-place" }] });
-        if (step === 2) return Response.json({ result: { photos: [{ photo_reference: "synthetic-photo" }] } });
+        if (step === 1) return Response.json({ status: "OK", candidates: [{ place_id: "synthetic-place" }] });
+        if (step === 2) return Response.json({ status: "OK", result: { photos: [{ photo_reference: "synthetic-photo" }] } });
         await c.mutation(api.trips.updateItem, { itemId, patch: { title: "Changed place" }, vaultSession });
         return new Response("synthetic image bytes", { headers: { "content-type": "image/png" } });
       }));
@@ -228,9 +304,9 @@ describe("place enrichment concurrency", () => {
         step += 1;
         if (step === 1) {
           await c.mutation(api.trips.updateItem, { itemId, patch: { image: "https://owner.example/image" }, vaultSession });
-          return Response.json({ candidates: [{ place_id: "synthetic-place" }] });
+          return Response.json({ status: "OK", candidates: [{ place_id: "synthetic-place" }] });
         }
-        if (step === 2) return Response.json({ result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
+        if (step === 2) return Response.json({ status: "OK", result: { website: "https://provider.example/place", photos: [{ photo_reference: "synthetic-photo" }] } });
         return new Response("synthetic image bytes", { headers: { "content-type": "image/png" } });
       }));
       const result = entry === "public"

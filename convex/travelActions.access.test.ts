@@ -286,7 +286,7 @@ describe("travel provider action authorization", () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
     vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
-    const fetch = vi.fn(async () => Response.json({ candidates: [] }));
+    const fetch = vi.fn(async () => Response.json({ status: "ZERO_RESULTS", candidates: [] }));
     vi.stubGlobal("fetch", fetch);
     const c = convexTest(schema, modules), vaultSession = createVaultSession();
     await c.run(async (ctx) => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "fixture-key", scopes: [], aliases: [], sourceFiles: [] }));

@@ -625,16 +625,26 @@ export const enrichTripPlacesInternal = internalAction({
         const fpRes = await fetch(
           `${GP_FINDPLACE}?input=${encodeURIComponent(query)}&inputtype=textquery&fields=place_id&key=${apiKey}`,
         );
+        if (!fpRes.ok) throw new Error("Place lookup failed");
         const fpJson: any = await fpRes.json();
-        const placeId: string | undefined = fpJson?.candidates?.[0]?.place_id;
+        if (fpJson?.status !== "OK" && fpJson?.status !== "ZERO_RESULTS") throw new Error("Place lookup was not confirmed");
+        if (!Array.isArray(fpJson.candidates) ||
+            (fpJson.status === "ZERO_RESULTS" && fpJson.candidates.length !== 0) ||
+            (fpJson.status === "OK" && (typeof fpJson.candidates[0]?.place_id !== "string" || !fpJson.candidates[0].place_id.trim()))) {
+          throw new Error("Invalid place lookup result");
+        }
+        const placeId: string | undefined = fpJson.status === "OK" ? fpJson.candidates[0].place_id : undefined;
 
         if (placeId) {
           // 2) Place details → website, maps url, photos.
           const dtRes = await fetch(
             `${GP_DETAILS}?place_id=${encodeURIComponent(placeId)}&fields=website,url,photos&key=${apiKey}`,
           );
+          if (!dtRes.ok) throw new Error("Place details failed");
           const dtJson: any = await dtRes.json();
-          const result = dtJson?.result ?? {};
+          if (dtJson?.status !== "OK" && dtJson?.status !== "ZERO_RESULTS" && dtJson?.status !== "NOT_FOUND") throw new Error("Place details were not confirmed");
+          if (dtJson.status === "OK" && (!dtJson.result || typeof dtJson.result !== "object" || Array.isArray(dtJson.result))) throw new Error("Invalid place details result");
+          const result = dtJson.status === "OK" ? dtJson.result : {};
 
           if (!hasLink) {
             patch.link =
@@ -649,15 +659,15 @@ export const enrichTripPlacesInternal = internalAction({
               const photoRes = await fetch(
                 `${GP_PHOTO}?maxwidth=800&photo_reference=${encodeURIComponent(ref)}&key=${apiKey}`,
               );
-              if (photoRes.ok) {
-                const blob = await photoRes.blob();
-                uploadedImageId = await ctx.storage.store(blob);
-                const url = await ctx.storage.getUrl(uploadedImageId);
-                if (url) patch.image = url;
-                else {
-                  await ctx.storage.delete(uploadedImageId);
-                  uploadedImageId = undefined;
-                }
+              if (!photoRes.ok) throw new Error("Place photo failed");
+              const blob = await photoRes.blob();
+              if (!blob.type.toLowerCase().startsWith("image/") || blob.size === 0) throw new Error("Invalid place photo");
+              uploadedImageId = await ctx.storage.store(blob);
+              const url = await ctx.storage.getUrl(uploadedImageId);
+              if (url) patch.image = url;
+              else {
+                await ctx.storage.delete(uploadedImageId);
+                uploadedImageId = undefined;
               }
             }
           }
