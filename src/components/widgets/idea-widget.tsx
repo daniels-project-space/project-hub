@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "convex/react";
+import { useHubQuery } from "@/lib/hub-react";
 import { Lightbulb, Maximize2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { WidgetSlot } from "../widget-slot";
@@ -23,7 +23,7 @@ const PURPLE = "rgb(192,132,252)";
 const STALE_MS = 48 * 60 * 60 * 1000;
 
 export function IdeaWidget() {
-  const doc = useQuery(api.ideas.latest);
+  const { data: doc, error } = useHubQuery(api.ideas.latest);
   const stale = !!doc && Date.now() - doc.generatedAt > STALE_MS;
   // Click-to-expand: full (non-clamped) idea detail sheet (header action).
   const [expandOpen, setExpandOpen] = useState(false);
@@ -76,7 +76,9 @@ export function IdeaWidget() {
             )}
           </div>
 
-          {doc === undefined ? (
+          {error ? (
+            <p role="alert" className="text-sm text-paper-faint">{error} <a className="underline" href="/vault">Open vault</a></p>
+          ) : doc === undefined ? (
             <p className="font-display italic text-[15px] text-paper-faint">Loading…</p>
           ) : doc === null ? (
             <p className="font-display italic text-[15px] text-paper-faint">
@@ -110,7 +112,9 @@ export function IdeaWidget() {
         title="Idea of the Day"
         side="center"
       >
-        {doc === undefined ? (
+        {error ? (
+          <p role="alert" className="text-sm text-paper-faint">{error} <a className="underline" href="/vault">Open vault</a></p>
+        ) : doc === undefined ? (
           <p className="font-display italic text-[15px] text-paper-faint">Loading…</p>
         ) : doc === null ? (
           <p className="font-display italic text-[15px] text-paper-faint">

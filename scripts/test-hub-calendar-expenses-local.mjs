@@ -49,7 +49,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     fs.rmSync(path.join(app,'convex/crons.ts'),{force:true});
     fs.symlinkSync(path.join(root,'node_modules'),path.join(app,'node_modules'));
     fs.writeFileSync(path.join(app,'src/app/providers.tsx'),`"use client"; import {HubTransportProvider} from "@/lib/hub-react"; export function Providers({children}:{children:React.ReactNode}){return <HubTransportProvider>{children}</HubTransportProvider>}`);
-    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; export default function Page(){return <main><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><CalendarWidget/><ExpensesWidget/></main>}`);
+    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; export default function Page(){return <main><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/></main>}`);
     const p=await port(),site=await port(),web=await port(),debug=await port(),url=`http://127.0.0.1:${p}`,origin=`http://127.0.0.1:${web}`;
     server=spawn(backend,['--interface','127.0.0.1','--port',String(p),'--site-proxy-port',String(site),'--instance-name',instance,'--instance-secret',backendSecret,'--disable-beacon',path.join(tmp,'db.sqlite')],{cwd:app,stdio:'ignore'});
     await until(async()=>{try{return(await fetch(url+'/version')).ok}catch{return false}},'local backend');
@@ -58,6 +58,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     const convex=path.join(root,'node_modules/.bin/convex');
     run(convex,['dev','--once','--typecheck','disable','--codegen','disable'],env);
     run(convex,['env','set','PROJECT_HUB_VAULT_SESSION_SECRET',sessionSecret],env);
+    run(convex,['run','ideas:_save',JSON.stringify({day:'2030-01-01',ideaText:'Synthetic product idea',channelLogline:'Synthetic channel idea'})],env);
     const client=new ConvexHttpClient(url);
     const rival=new ConvexHttpClient(url);
     for (const kind of ['events','expenses']) {
@@ -102,7 +103,8 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     chrome=spawn(process.env.HUB_TEST_CHROME || '/usr/bin/google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-proxy-server',`--remote-debugging-port=${debug}`,`--user-data-dir=${tmp}/chrome`,'about:blank'],{stdio:'ignore',detached:true});
     await until(async()=>{try{return(await fetch(`http://127.0.0.1:${debug}/json/version`)).ok}catch{return false}},'Chrome');
     first=await tab(debug);await first.send('Page.navigate',{url:origin+'/'});
-    await until(()=>first.eval(`(document.body?.innerText.match(/Vault sign-in required/g)||[]).length>=2`),'anonymous calendar and expenses',500);
+    await until(()=>first.eval(`(document.body?.innerText.match(/Vault sign-in required/g)||[]).length>=4`),'anonymous widgets locked',500);
+    assert.equal(await first.eval(`document.body.innerText.includes('Synthetic product idea')||document.body.innerText.includes('Synthetic channel idea')`),false);
     assert.equal(await first.eval(`document.body.innerText.includes('£0.00')`),false);
     assert.equal(await first.eval(`document.querySelector('input[placeholder="Subscription name"]').disabled`),true);
     await first.send('Network.setCookie',{name:'project-hub-vault-session',value:session,domain:'127.0.0.1',path:'/api/vault',httpOnly:true,expires});
@@ -110,6 +112,8 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await until(()=>first.eval(`document.body.innerText.includes('No expenses yet')&&[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Add event')`),'signed-in first tab',500);
     second=await tab(debug);await second.send('Page.navigate',{url:origin+'/'});
     await until(()=>second.eval(`document.body.innerText.includes('No expenses yet')`),'signed-in second tab',500);
+    await until(async()=>await first.eval(`document.body.innerText.includes('Synthetic product idea')&&document.body.innerText.includes('Synthetic channel idea')`)&&await second.eval(`document.body.innerText.includes('Synthetic product idea')&&document.body.innerText.includes('Synthetic channel idea')`),'idea widgets in both tabs',300);
+    console.log('Both synthetic idea widgets verified in two tabs.');
     console.log('Fixture authenticated in both tabs.');
     let intercepted=false,count=0;
     first.on('Fetch.requestPaused',async event=>{await first.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:502,responseHeaders:[{name:'content-type',value:'application/json'}],body:Buffer.from(JSON.stringify({error:'The operation could not be confirmed. Check its current state before trying again.'})).toString('base64')});intercepted=true;count++;});
@@ -236,7 +240,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Delete').click()`);
     await until(()=>second.eval(`!document.body.innerText.includes('Updated meeting')`),'event delete reaches second tab',300);
     await first.eval(`document.getElementById('fixture-logout').click()`);
-    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=2`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=2`),'both tabs lock');
+    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=4&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=4&&!document.body.innerText.includes('Synthetic product idea')&&!document.body.innerText.includes('Synthetic channel idea')`),'both tabs lock');
     console.log('PASS isolated Chrome + actual calendar and expenses widgets, Next routes and disposable Convex: locked state, create/edit/delete, uncertain drafts and committed-response-loss behavior, two-tab updates and sign-out. Synthetic records only.');
   }finally{
     first?.close();second?.close();

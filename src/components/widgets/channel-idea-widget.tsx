@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "convex/react";
+import { useHubQuery } from "@/lib/hub-react";
 import { Clapperboard, Maximize2 } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { WidgetSlot } from "../widget-slot";
@@ -21,7 +21,7 @@ import { Sheet } from "@/components/ui/sheet";
 const STALE_MS = 48 * 60 * 60 * 1000;
 
 export function ChannelIdeaWidget() {
-  const doc = useQuery(api.ideas.latest);
+  const { data: doc, error } = useHubQuery(api.ideas.latest);
   const stale = !!doc && Date.now() - doc.generatedAt > STALE_MS;
   // Click-to-expand: full (non-clamped) channel idea detail sheet (header action).
   const [expandOpen, setExpandOpen] = useState(false);
@@ -74,7 +74,9 @@ export function ChannelIdeaWidget() {
             )}
           </div>
 
-          {doc === undefined ? (
+          {error ? (
+            <p role="alert" className="text-sm text-paper-faint">{error} <a className="underline" href="/vault">Open vault</a></p>
+          ) : doc === undefined ? (
             <p className="font-display italic text-[15px] text-paper-faint">Loading…</p>
           ) : doc === null ? (
             <p className="font-display italic text-[15px] text-paper-faint">
@@ -128,7 +130,9 @@ export function ChannelIdeaWidget() {
         title="Channel Idea of the Day"
         side="center"
       >
-        {doc === undefined ? (
+        {error ? (
+          <p role="alert" className="text-sm text-paper-faint">{error} <a className="underline" href="/vault">Open vault</a></p>
+        ) : doc === undefined ? (
           <p className="font-display italic text-[15px] text-paper-faint">Loading…</p>
         ) : doc === null ? (
           <p className="font-display italic text-[15px] text-paper-faint">
