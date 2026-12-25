@@ -23,7 +23,7 @@ describe("private travel data authorization", () => {
     });
     const { tripId, dayId, itemId, todoId, legId, flightId, stayId } = ids;
     const reads = [[api.trips.list, {}], [api.trips.getFull, { tripId }],
-      [api.tripExtras.listTodos, { tripId }], [api.tripExtras.listLegs, { tripId }],
+      [api.tripExtras.listTodos, { tripId }], [api.tripExtras.getTodosState, { tripId }], [api.tripExtras.listLegs, { tripId }],
       [api.tripExtras.listFlights, { tripId }], [api.tripExtras.listStays, { tripId }]] as const;
     const writes = [
       [api.trips.create, { title: "Injected" }], [api.trips.update, { tripId, patch: {} }], [api.trips.remove, { tripId }],

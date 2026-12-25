@@ -316,6 +316,7 @@ export default defineSchema({
   // default (exactly one active at a time, enforced by trips.setActive).
   trips: defineTable({
     notesRevision: v.optional(v.number()),
+    todoRevision: v.optional(v.number()),
     title: v.string(),
     startDate: v.optional(v.string()), // ISO YYYY-MM-DD
     endDate: v.optional(v.string()),
@@ -409,6 +410,16 @@ export default defineSchema({
     position: v.number(),
     createdAt: v.number(),
   }).index("by_trip", ["tripId"]),
+
+  // Durable receipts distinguish an exact retry from a new identical task.
+  // Retention and deletion policy must be resolved before production rollout.
+  tripTodoOperations: defineTable({
+    operationId: v.string(),
+    tripId: v.id("trips"),
+    fingerprint: v.string(),
+    todoId: v.optional(v.id("tripTodos")),
+    createdAt: v.number(),
+  }).index("by_operation", ["operationId"]),
 
   // Multi-destination legs (ordered stops within one trip). `order` is the sort
   // key. Coordinates/country/dates optional so a leg can exist with just a city.

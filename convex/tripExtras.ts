@@ -1,5 +1,5 @@
-import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { mutation, query, type MutationCtx } from "./_generated/server";
+import { ConvexError, v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
 
@@ -41,60 +41,104 @@ export const listTodos = query({
   },
 });
 
-/** Append a todo. position auto-assigned as max+1 within the trip. */
-export const addTodo = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), text: v.string() },
-  handler: async (ctx, { tripId, text , vaultToken, vaultSession }): Promise<Id<"tripTodos">> => {
-    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    const existing = await ctx.db
-      .query("tripTodos")
-      .withIndex("by_trip", (q) => q.eq("tripId", tripId))
-      .collect();
-    const maxPos = existing.reduce((m, t) => Math.max(m, t.position), -1);
-    return await ctx.db.insert("tripTodos", {
-      tripId,
-      text,
-      done: false,
-      position: maxPos + 1,
-      createdAt: Date.now(),
-    });
+// Optional validators preserve auth-first error handling for legacy callers;
+// the shared handler requires both fields and rejects unversioned writes.
+const todoOperationArgs = { operationId: v.optional(v.string()), expectedRevision: v.optional(v.number()) };
+type TodoOperation = { tripId: Id<"trips">; operationId?: string; expectedRevision?: number };
+
+async function beginTodoOperation(ctx: MutationCtx, args: TodoOperation, kind: string, payload: unknown) {
+  const { operationId, expectedRevision, tripId } = args;
+  if (!operationId || !/^[A-Za-z0-9_-]{16,128}$/.test(operationId)) throw new Error("Invalid checklist operation identity.");
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision! < 0) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+  const input = JSON.stringify([kind, tripId, expectedRevision, payload]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  const previous = await ctx.db.query("tripTodoOperations").withIndex("by_operation", q => q.eq("operationId", operationId)).unique();
+  if (previous) {
+    if (previous.tripId !== tripId || previous.fingerprint !== fingerprint) throw new Error("Checklist operation identity already used.");
+    return { previous, fingerprint, operationId };
+  }
+  const trip = await ctx.db.get(tripId);
+  const revision = trip?.todoRevision ?? 0;
+  if (!trip || !Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER || revision !== expectedRevision) {
+    throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+  }
+  return { trip, revision, fingerprint, operationId };
+}
+
+async function finishTodoOperation(ctx: MutationCtx, tripId: Id<"trips">, revision: number, operationId: string, fingerprint: string, todoId?: Id<"tripTodos">) {
+  await ctx.db.patch(tripId, { todoRevision: revision + 1 });
+  await ctx.db.insert("tripTodoOperations", { tripId, operationId, fingerprint, ...(todoId ? { todoId } : {}), createdAt: Date.now() });
+}
+
+/** An atomic snapshot lets clients pair checklist content with its revision. */
+export const getTodosState = query({
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const trip = await ctx.db.get(tripId);
+    if (!trip) return null;
+    const todos = await ctx.db.query("tripTodos").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
+    return { revision: trip.todoRevision ?? 0, todos: todos.sort((a, b) => a.position - b.position) };
   },
 });
 
-/** Flip a todo's done flag. */
-export const toggleTodo = mutation({
-  args: { ...hubCredentials, todoId: v.id("tripTodos") },
-  handler: async (ctx, { todoId , vaultToken, vaultSession }): Promise<Id<"tripTodos">> => {
+export const addTodo = mutation({
+  args: { ...hubCredentials, ...todoOperationArgs, tripId: v.id("trips"), text: v.string() },
+  handler: async (ctx, { tripId, text, operationId, expectedRevision, vaultToken, vaultSession }): Promise<Id<"tripTodos">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    const todo = await ctx.db.get(todoId);
-    if (todo) await ctx.db.patch(todoId, { done: !todo.done });
+    const operation = await beginTodoOperation(ctx, { tripId, operationId, expectedRevision }, "add", { text });
+    if (operation.previous) return operation.previous.todoId!;
+    const existing = await ctx.db.query("tripTodos").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
+    const position = existing.reduce((m, t) => Math.max(m, t.position), -1) + 1;
+    const todoId = await ctx.db.insert("tripTodos", { tripId, text, done: false, position, createdAt: Date.now() });
+    await finishTodoOperation(ctx, tripId, operation.revision!, operation.operationId, operation.fingerprint, todoId);
     return todoId;
   },
 });
 
-/** Delete a single todo. */
-export const removeTodo = mutation({
-  args: { ...hubCredentials, todoId: v.id("tripTodos") },
-  handler: async (ctx, { todoId , vaultToken, vaultSession }): Promise<void> => {
+export const toggleTodo = mutation({
+  args: { ...hubCredentials, ...todoOperationArgs, tripId: v.optional(v.id("trips")), todoId: v.id("tripTodos") },
+  handler: async (ctx, { tripId, todoId, operationId, expectedRevision, vaultToken, vaultSession }): Promise<Id<"tripTodos">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    await ctx.db.delete(todoId);
+    if (!tripId) throw new Error("Trip identity required.");
+    const operation = await beginTodoOperation(ctx, { tripId, operationId, expectedRevision }, "toggle", { todoId });
+    if (operation.previous) return operation.previous.todoId!;
+    const todo = await ctx.db.get(todoId);
+    if (!todo || todo.tripId !== tripId) throw new Error("Checklist item unavailable.");
+    await ctx.db.patch(todoId, { done: !todo.done });
+    await finishTodoOperation(ctx, tripId, operation.revision!, operation.operationId, operation.fingerprint, todoId);
+    return todoId;
   },
 });
 
-/** Rewrite position 0..n from an explicit ordered id list. Ids not belonging to
- *  the trip are ignored. */
-export const reorderTodos = mutation({
-  args: { ...hubCredentials, tripId: v.id("trips"), orderedIds: v.array(v.id("tripTodos")) },
-  handler: async (ctx, { tripId, orderedIds , vaultToken, vaultSession }): Promise<void> => {
+export const removeTodo = mutation({
+  args: { ...hubCredentials, ...todoOperationArgs, tripId: v.optional(v.id("trips")), todoId: v.id("tripTodos") },
+  handler: async (ctx, { tripId, todoId, operationId, expectedRevision, vaultToken, vaultSession }): Promise<void> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
-    let position = 0;
-    for (const id of orderedIds) {
-      const todo = await ctx.db.get(id);
-      if (todo && todo.tripId === tripId) {
-        await ctx.db.patch(id, { position });
-        position += 1;
-      }
+    if (!tripId) throw new Error("Trip identity required.");
+    const operation = await beginTodoOperation(ctx, { tripId, operationId, expectedRevision }, "remove", { todoId });
+    if (operation.previous) return;
+    const todo = await ctx.db.get(todoId);
+    if (!todo || todo.tripId !== tripId) throw new Error("Checklist item unavailable.");
+    await ctx.db.delete(todoId);
+    await finishTodoOperation(ctx, tripId, operation.revision!, operation.operationId, operation.fingerprint);
+  },
+});
+
+export const reorderTodos = mutation({
+  args: { ...hubCredentials, ...todoOperationArgs, tripId: v.id("trips"), orderedIds: v.array(v.id("tripTodos")) },
+  handler: async (ctx, { tripId, orderedIds, operationId, expectedRevision, vaultToken, vaultSession }): Promise<void> => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const operation = await beginTodoOperation(ctx, { tripId, operationId, expectedRevision }, "reorder", { orderedIds });
+    if (operation.previous) return;
+    const rows = await ctx.db.query("tripTodos").withIndex("by_trip", q => q.eq("tripId", tripId)).collect();
+    const ids = new Set(rows.map(row => row._id));
+    if (orderedIds.length !== ids.size || new Set(orderedIds).size !== ids.size || orderedIds.some(id => !ids.has(id))) {
+      throw new Error("Checklist order must include each current item exactly once.");
     }
+    for (let position = 0; position < orderedIds.length; position++) await ctx.db.patch(orderedIds[position], { position });
+    await finishTodoOperation(ctx, tripId, operation.revision!, operation.operationId, operation.fingerprint);
   },
 });
 

@@ -33,6 +33,12 @@ describe("authenticated Hub operation transport", () => {
     const trip = await POST(request({ kind: "mutation", name: "trips:update", args: { tripId: "fixture", patch: { notes: "Draft" }, expectedNotesRevision: 0 } }, session));
     expect(trip.status).toBe(409);
     expect(await trip.json()).toEqual({ code: "HUB_REVISION_CONFLICT", error: "This item changed elsewhere. Review the current item before trying again." });
+    for (const name of ["tripExtras:addTodo", "tripExtras:toggleTodo", "tripExtras:removeTodo", "tripExtras:reorderTodos"]) {
+      fake.mutation.mockRejectedValueOnce(new ConvexError({ code: "HUB_REVISION_CONFLICT", secret: "must-not-leak" }));
+      const response = await POST(request({ kind: "mutation", name, args: {} }, session));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ code: "HUB_REVISION_CONFLICT", error: "This item changed elsewhere. Review the current item before trying again." });
+    }
     fake.mutation.mockRejectedValueOnce(new ConvexError({ code: "HUB_REVISION_CONFLICT" }));
     expect((await POST(request(body, session))).status).toBe(502);
     fake.mutation.mockRejectedValueOnce(new Error("HUB_REVISION_CONFLICT"));

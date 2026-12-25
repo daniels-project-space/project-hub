@@ -176,6 +176,33 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
     }
     console.log('Five concurrent notes races preserved one winner; exact replay was safe.');
+    for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic checklist race',vaultSession:session});
+      const shared={tripId,text:'Same task',operationId:`same-checklist-${i}-operation`,expectedRevision:0,vaultSession:session};
+      const duplicates=await Promise.all([client.mutation(anyApi.tripExtras.addTodo,shared),rival.mutation(anyApi.tripExtras.addTodo,shared)]);
+      assert.equal(duplicates[0],duplicates[1]);
+      let state=await client.query(anyApi.tripExtras.getTodosState,{tripId,vaultSession:session});
+      assert.equal(state.revision,1);assert.equal(state.todos.length,1);
+      const choices=await Promise.allSettled([
+        client.mutation(anyApi.tripExtras.addTodo,{...shared,operationId:`choice-checklist-${i}-first`,expectedRevision:1}),
+        rival.mutation(anyApi.tripExtras.addTodo,{...shared,operationId:`choice-checklist-${i}-second`,expectedRevision:1}),
+      ]);
+      assert.equal(choices.filter(r=>r.status==='fulfilled').length,1);
+      state=await client.query(anyApi.tripExtras.getTodosState,{tripId,vaultSession:session});
+      assert.equal(state.revision,2);assert.equal(state.todos.length,2);
+      const toggle={tripId,todoId:state.todos[0]._id,operationId:`toggle-checklist-${i}-operation`,expectedRevision:2,vaultSession:session};
+      const reorder={tripId,orderedIds:state.todos.map(t=>t._id).reverse(),operationId:`reorder-checklist-${i}-operation`,expectedRevision:2,vaultSession:session};
+      const competing=await Promise.allSettled([client.mutation(anyApi.tripExtras.toggleTodo,toggle),rival.mutation(anyApi.tripExtras.reorderTodos,reorder)]);
+      assert.equal(competing.filter(r=>r.status==='fulfilled').length,1);
+      if(competing[0].status==='fulfilled') await client.mutation(anyApi.tripExtras.toggleTodo,toggle);
+      else await client.mutation(anyApi.tripExtras.reorderTodos,reorder);
+      state=await client.query(anyApi.tripExtras.getTodosState,{tripId,vaultSession:session});
+      assert.equal(state.revision,3);assert.equal(state.todos.filter(t=>t.done).length,competing[0].status==='fulfilled'?1:0);
+      await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
+      await client.mutation(anyApi.tripExtras.addTodo,shared);
+      assert.equal(await client.query(anyApi.tripExtras.getTodosState,{tripId,vaultSession:session}),null);
+    }
+    console.log('Five real-backend checklist races preserved retry identity, revision and deletion.');
     const browserNotesTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic notes trip',vaultSession:session});
     const browserExportTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic browser export',vaultSession:session});
     const browserExportDay=await client.mutation(anyApi.trips.addDay,{tripId:browserExportTrip,dayIndex:0,date:'2036-03-01',vaultSession:session});

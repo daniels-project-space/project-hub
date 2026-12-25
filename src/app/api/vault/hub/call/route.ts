@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
       : await client.action(makeFunctionReference<"action">(name), callArgs);
     return NextResponse.json({ result: convexToJson(result) }, { headers });
   } catch (failure) {
-    const revisionCalls = ["events:update", "events:remove", "expenses:update", "expenses:remove", "trips:update"];
+    const revisionCalls = ["events:update", "events:remove", "expenses:update", "expenses:remove", "trips:update", "tripExtras:addTodo", "tripExtras:toggleTodo", "tripExtras:removeTodo", "tripExtras:reorderTodos"];
     if (kind === "mutation" && revisionCalls.includes(name) && failure instanceof ConvexError &&
         failure.data && typeof failure.data === "object" && !Array.isArray(failure.data) && failure.data.code === "HUB_REVISION_CONFLICT") {
       return NextResponse.json({ code: "HUB_REVISION_CONFLICT", error: "This item changed elsewhere. Review the current item before trying again." }, { status: 409, headers });
