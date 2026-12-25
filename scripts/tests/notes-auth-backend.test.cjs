@@ -62,6 +62,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       }});
     `);
     fs.copyFileSync(path.join(root, 'convex/lib/hubDataAuth.ts'), path.join(dir, 'convex/lib/hubDataAuth.ts'));
+    fs.copyFileSync(path.join(root, 'convex/lib/tripIntegrity.ts'), path.join(dir, 'convex/lib/tripIntegrity.ts'));
     fs.copyFileSync(path.join(root, 'convex/lib/plannerShapes.ts'), path.join(dir, 'convex/lib/plannerShapes.ts'));
     fs.cpSync(path.join(root, 'convex/_generated'), path.join(dir, 'convex/_generated'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));

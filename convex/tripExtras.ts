@@ -2,6 +2,7 @@ import { mutation, query, type MutationCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireHubDataAccess } from "./lib/hubDataAuth";
+import { requireTrip } from "./lib/tripIntegrity";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
@@ -187,6 +188,7 @@ export const addLeg = mutation({
   },
   handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"tripLegs">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireTrip(ctx, args.tripId);
     assertFinite("lat", args.lat);
     assertFinite("lng", args.lng);
     const existing = await ctx.db
@@ -278,6 +280,7 @@ export const addFlight = mutation({
     { tripId, segments, priceGbp, bookLink , vaultToken, vaultSession },
   ): Promise<Id<"tripFlights">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireTrip(ctx, tripId);
     assertFinite("priceGbp", priceGbp);
     const existing = await ctx.db
       .query("tripFlights")
@@ -375,6 +378,7 @@ export const saveStay = mutation({
   },
   handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"tripStays">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireTrip(ctx, args.tripId);
     assertFinite("priceGbp", args.priceGbp);
     assertFinite("lat", args.lat);
     assertFinite("lng", args.lng);

@@ -5,6 +5,7 @@ import { requireHubDataAccess } from "./lib/hubDataAuth";
 import { requireHubTravelAction } from "./vaultAuth";
 import { internal } from "./_generated/api";
 import { newTripValidator } from "./lib/plannerShapes";
+import { requireTrip, requireTripDay } from "./lib/tripIntegrity";
 
 const hubCredentials = { vaultToken: v.optional(v.string()), vaultSession: v.optional(v.string()) };
 
@@ -98,17 +99,17 @@ function definedOnly<T extends Record<string, unknown>>(obj: T): Record<string, 
 /** Delete every day + item belonging to a trip (cascade). Used by remove and
  *  replaceItinerary. */
 async function deleteTripChildren(
-  ctx: { db: any },
+  ctx: MutationCtx,
   tripId: Id<"trips">,
 ): Promise<void> {
   const items = await ctx.db
     .query("tripItems")
-    .withIndex("by_trip", (q: any) => q.eq("tripId", tripId))
+    .withIndex("by_trip", (q) => q.eq("tripId", tripId))
     .collect();
   for (const it of items) await ctx.db.delete(it._id);
   const days = await ctx.db
     .query("tripDays")
-    .withIndex("by_trip", (q: any) => q.eq("tripId", tripId))
+    .withIndex("by_trip", (q) => q.eq("tripId", tripId))
     .collect();
   for (const d of days) await ctx.db.delete(d._id);
 }
@@ -304,6 +305,7 @@ export const addDay = mutation({
   handler: async (ctx, { vaultToken, vaultSession, ...args }): Promise<Id<"tripDays">> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     assertFinite("dayIndex", args.dayIndex);
+    await requireTrip(ctx, args.tripId);
     return await ctx.db.insert("tripDays", args);
   },
 });
@@ -338,6 +340,7 @@ export const addItem = mutation({
     assertFinite("lat", args.lat);
     assertFinite("lng", args.lng);
     assertFinite("rating", args.rating);
+    await requireTripDay(ctx, args.tripId, args.dayId);
     const siblings = await ctx.db
       .query("tripItems")
       .withIndex("by_day", (q) => q.eq("dayId", args.dayId))
@@ -446,6 +449,7 @@ export const saveToCalendar = mutation({
   args: { ...hubCredentials, tripId: v.id("trips") },
   handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<{ inserted: number; alreadyExported: number; removed: number; needsReview: number; undated: number }> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireTrip(ctx, tripId);
     const days = await ctx.db
       .query("tripDays")
       .withIndex("by_trip", (q) => q.eq("tripId", tripId))
@@ -521,6 +525,7 @@ const plannedDaysValidator = v.array(
 type PlannedDays = Infer<typeof plannedDaysValidator>;
 
 async function writeItinerary(ctx: MutationCtx, tripId: Id<"trips">, days: PlannedDays): Promise<{ days: number; items: number }> {
+    await requireTrip(ctx, tripId);
     await deleteTripChildren(ctx, tripId);
 
     let itemCount = 0;

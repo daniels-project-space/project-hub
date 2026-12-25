@@ -47,6 +47,13 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       fs.writeFileSync(file,source.replace(guard,'if (!widgets) return;'));
     }
     fs.rmSync(path.join(app,'convex/crons.ts'),{force:true});
+    fs.writeFileSync(path.join(app,'convex/tripIntegrityFixture.ts'), `
+      import { query } from './_generated/server'; import { v } from 'convex/values';
+      export const counts = query({ args: { tripId: v.id('trips') }, handler: async (ctx, { tripId }) => {
+        const tables = ['tripDays','tripItems','tripLegs','tripFlights','tripStays','tripTodos'] as const;
+        return await Promise.all(tables.map(async table => (await ctx.db.query(table).withIndex('by_trip', q => q.eq('tripId', tripId)).collect()).length));
+      }});`);
+
     fs.symlinkSync(path.join(root,'node_modules'),path.join(app,'node_modules'));
     fs.writeFileSync(path.join(app,'src/components/settings-panel.tsx'),`"use client"; export function SettingsPanel(){return null}`);
     fs.writeFileSync(path.join(app,'src/components/settings-provider.tsx'),`"use client"; export function useSettings(){return {get:(_key:string,fallback:unknown)=>fallback}}`);
@@ -205,6 +212,27 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       assert.equal(await client.query(anyApi.tripExtras.getTodosState,{tripId,vaultSession:session}),null);
     }
     console.log('Five real-backend checklist races preserved retry identity, revision and deletion.');
+    for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic deletion race',vaultSession:session});
+      const other=await client.mutation(anyApi.trips.create,{title:'Synthetic other trip',vaultSession:session});
+      const dayId=await client.mutation(anyApi.trips.addDay,{tripId,dayIndex:0,vaultSession:session});
+      await assert.rejects(client.mutation(anyApi.trips.addItem,{tripId:other,dayId,title:'Wrong trip',kind:'place',vaultSession:session}));
+      const results=await Promise.allSettled([
+        client.mutation(anyApi.trips.remove,{tripId,vaultSession:session}),
+        rival.mutation(anyApi.trips.addDay,{tripId,dayIndex:1,vaultSession:session}),
+        client.mutation(anyApi.trips.addItem,{tripId,dayId,title:'Race item',kind:'place',vaultSession:session}),
+        rival.mutation(anyApi.trips.replaceItinerary,{tripId,days:[{dayIndex:0,items:[{title:'Replacement',kind:'place'}]}],vaultSession:session}),
+        client.mutation(anyApi.tripExtras.addLeg,{tripId,city:'Race city',vaultSession:session}),
+        rival.mutation(anyApi.tripExtras.addFlight,{tripId,segments:[],vaultSession:session}),
+        client.mutation(anyApi.tripExtras.saveStay,{tripId,name:'Race stay',vaultSession:session}),
+        rival.mutation(anyApi.tripExtras.addTodo,{tripId,text:'Race todo',operationId:`delete-race-${i}-operation`,expectedRevision:0,vaultSession:session}),
+      ]);
+      assert.equal(results[0].status,'fulfilled');
+      assert.equal(await client.query(anyApi.trips.getFull,{tripId,vaultSession:session}),null);
+      assert.deepEqual(await client.query(anyApi.tripIntegrityFixture.counts,{tripId}),[0,0,0,0,0,0]);
+      await client.mutation(anyApi.trips.remove,{tripId:other,vaultSession:session});
+    }
+    console.log('Five concurrent deletion/child-write races left no orphan trip rows.');
     const browserChecklistTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic checklist trip',vaultSession:session});
     const browserNotesTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic notes trip',vaultSession:session});
     const browserExportTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic browser export',vaultSession:session});
