@@ -59,6 +59,43 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     run(convex,['dev','--once','--typecheck','disable','--codegen','disable'],env);
     run(convex,['env','set','PROJECT_HUB_VAULT_SESSION_SECRET',sessionSecret],env);
     const client=new ConvexHttpClient(url);
+    const rival=new ConvexHttpClient(url);
+    for (const kind of ['events','expenses']) {
+      for (let i=0;i<10;i++) {
+        const id=kind==='events'
+          ? await client.mutation(anyApi.events.create,{title:'Race fixture',start:1,vaultSession:session})
+          : await client.mutation(anyApi.expenses.add,{name:'Race fixture',amountGBP:1,vaultSession:session});
+        const api=kind==='events'?anyApi.events:anyApi.expenses;
+        const firstPatch=kind==='events'?{title:'First'}:{name:'First'};
+        const secondPatch=kind==='events'?{title:'Second'}:{name:'Second'};
+        const results=await Promise.allSettled([
+          client.mutation(api.update,{id,expectedRevision:0,...firstPatch,vaultSession:session}),
+          rival.mutation(api.update,{id,expectedRevision:0,...secondPatch,vaultSession:session}),
+        ]);
+        assert.equal(results.filter(r=>r.status==='fulfilled').length,1,`${kind} concurrent updates`);
+        assert.equal(results.filter(r=>r.status==='rejected').length,1,`${kind} concurrent updates`);
+        const row=(await client.query(api.list,{vaultSession:session})).find(x=>x._id===id);
+        assert.equal(row.revision,1);
+        assert.ok(['First','Second'].includes(kind==='events'?row.title:row.name));
+        await client.mutation(api.remove,{id,expectedRevision:1,vaultSession:session});
+        const secondId=kind==='events'
+          ? await client.mutation(anyApi.events.create,{title:'Delete race fixture',start:1,vaultSession:session})
+          : await client.mutation(anyApi.expenses.add,{name:'Delete race fixture',amountGBP:1,vaultSession:session});
+        const deleteRace=await Promise.allSettled([
+          client.mutation(api.update,{id:secondId,expectedRevision:0,...firstPatch,vaultSession:session}),
+          rival.mutation(api.remove,{id:secondId,expectedRevision:0,vaultSession:session}),
+        ]);
+        assert.equal(deleteRace.filter(r=>r.status==='fulfilled').length,1,`${kind} update/delete race`);
+        assert.equal(deleteRace.filter(r=>r.status==='rejected').length,1,`${kind} update/delete race`);
+        const survivor=(await client.query(api.list,{vaultSession:session})).find(x=>x._id===secondId);
+        if(deleteRace[0].status==='fulfilled') {
+          assert.equal(survivor.revision,1);
+          assert.equal(kind==='events'?survivor.title:survivor.name,'First');
+          await client.mutation(api.remove,{id:secondId,expectedRevision:1,vaultSession:session});
+        } else assert.equal(survivor,undefined);
+      }
+    }
+    console.log('Forty real-backend update/update and update/delete races passed.');
     const nextEnv={PATH:process.env.PATH,HOME:tmp,NODE_ENV:'development',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_CONVEX_URL:url,PROJECT_HUB_VAULT_SESSION_SECRET:sessionSecret,NEXT_FONT_GOOGLE_MOCKED_RESPONSES:fontFixture};
     next=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--webpack','--hostname','127.0.0.1','--port',String(web)],{cwd:app,env:nextEnv,stdio:'ignore',detached:true});
     await until(async()=>{if(next.exitCode!==null)throw Error('Next exited');try{return(await fetch(origin+'/api/vault/session')).ok}catch{return false}},'local Next',900);
@@ -80,6 +117,21 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     const endIntercept=async label=>{await until(()=>intercepted,label);await first.send('Fetch.disable');};
     const setInput=async(selector,value)=>first.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     const typeActive=async value=>{await first.send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});await first.send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});await first.send('Input.insertText',{text:value});};
+    const conflictId=await client.mutation(anyApi.expenses.add,{name:'Conflict fixture',amountGBP:5,vaultSession:session});
+    await until(async()=>await first.eval(`document.body.innerText.includes('Conflict fixture')`)&&await second.eval(`document.body.innerText.includes('Conflict fixture')`),'conflict fixture in both tabs',300);
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Conflict fixture').click()`);
+    await until(()=>first.eval(`document.activeElement===document.querySelector('li input[type="text"]')`),'conflict draft focused');
+    await typeActive('My conflict draft');
+    await rival.mutation(anyApi.expenses.update,{id:conflictId,expectedRevision:0,name:'Newer remote value',vaultSession:session});
+    await until(()=>second.eval(`document.body.innerText.includes('Newer remote value')`),'remote edit in second tab',300);
+    assert.equal(await first.eval(`document.querySelector('li input[type="text"]').value`),'My conflict draft');
+    await first.eval(`document.querySelector('li input[type="text"]').blur()`);
+    await until(()=>first.eval(`document.body.innerText.includes('My conflict draft')&&document.body.innerText.includes('expense change could not be confirmed')`),'stale draft preserved after rejected save',300);
+    const conflictRow=(await client.query(anyApi.expenses.list,{vaultSession:session})).find(x=>x._id===conflictId);
+    assert.equal(conflictRow.name,'Newer remote value');assert.equal(conflictRow.revision,1);
+    await client.mutation(anyApi.expenses.remove,{id:conflictId,expectedRevision:1,vaultSession:session});
+    await until(()=>first.eval(`!document.body.innerText.includes('My conflict draft')`),'conflict fixture removed',300);
+    console.log('Two-tab expense conflict preserved the draft and the newer record.');
     await setInput('input[placeholder="Subscription name"]','Synthetic subscription');await setInput('input[placeholder="0.00"]','12.50');
     await intercept('Request');await first.eval(`document.querySelector('button[aria-label="Add expense"]').click()`);await endIntercept('uncertain expense add');
     await until(()=>first.eval(`document.querySelector('input[placeholder="Subscription name"]').value==='Synthetic subscription'&&document.querySelector('input[placeholder="0.00"]').value==='12.50'&&document.body.innerText.includes('expense change could not be confirmed')`),'expense draft preserved');
@@ -157,6 +209,20 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);
     await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Synthetic meeting')).click()`);
     await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]')?.value==='Synthetic meeting'`),'event edit form');
+    const meeting=(await client.query(anyApi.events.list,{vaultSession:session})).find(x=>x.title==='Synthetic meeting');
+    await setInput('input[placeholder="Event title"]','My calendar draft');
+    await rival.mutation(anyApi.events.update,{id:meeting._id,expectedRevision:0,title:'Newer calendar value',vaultSession:session});
+    await until(()=>second.eval(`document.body.innerText.includes('Newer calendar value')`),'remote calendar edit in second tab',300);
+    await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]')?.value==='My calendar draft'&&document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'stale calendar draft retained',300);
+    const currentMeeting=(await client.query(anyApi.events.list,{vaultSession:session})).find(x=>x._id===meeting._id);
+    assert.equal(currentMeeting.title,'Newer calendar value');assert.equal(currentMeeting.revision,1);
+    await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);
+    await client.mutation(anyApi.events.update,{id:meeting._id,expectedRevision:1,title:'Synthetic meeting',vaultSession:session});
+    await until(()=>first.eval(`document.body.innerText.includes('Synthetic meeting')`),'calendar fixture restored',300);
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Synthetic meeting')).click()`);
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]')?.value==='Synthetic meeting'`),'calendar edit reopened');
+    console.log('Two-tab calendar conflict preserved the draft and the newer record.');
     await setInput('input[placeholder="Event title"]','Updated meeting');
     await intercept('Request');await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);await endIntercept('uncertain event edit');
     await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]').value==='Updated meeting'&&document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'event edit retained');
