@@ -16,4 +16,4 @@ The same fixture seeds a synthetic daily-idea record directly into the disposabl
 
 It also seeds fictional music-income figures into that backend and checks anonymous denial, display in both authenticated tabs, and removal on sign-out. It does not poll music-house or any external provider.
 
-For search and the command center, the fixture uses actual components and protected query routes, plus a deliberately retained synthetic to-do to check that the surfaces hide it after logout. Settings, weather, the settings panel and the to-do provider are replaced with fixtures; this does not verify the real to-do provider's logout behavior.
+For search and the command center, the fixture uses actual components and protected query routes with a synthetic project and to-do. It exercises the real to-do provider and widget in two tabs, including sign-out, sign-in and another sign-out; the logout checks have a three-second bound, shorter than the provider's 30-second polling interval. Settings, weather and the settings panel are replaced with fixtures. The focused component test separately checks search when a synthetic to-do provider retains data.
