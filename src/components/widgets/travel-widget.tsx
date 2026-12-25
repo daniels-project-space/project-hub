@@ -50,6 +50,7 @@ import { BudgetControl } from "@/components/travel/budget-control";
 import { TripPanel } from "@/components/travel/trip-panel";
 import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
 import { PlaceEnrichmentStatus } from "@/components/travel/place-enrichment-status";
+import { PlannerRecovery } from "@/components/travel/planner-recovery";
 import { Badge } from "@/components/ui/badge";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -654,6 +655,7 @@ export function TravelWidget() {
       <WidgetSlot size="full" label="Travel">
         <div className="p-4 space-y-2">
           <PromptRow onPlanned={onPlanned} />
+          <PlannerRecovery onOpen={onPlanned} />
           <p className="text-[12px] text-paper-faint text-center py-2">
             No trips yet — describe one above (e.g. “plan lisbon 4 days under
             600”) and I’ll build a day-by-day itinerary.
@@ -713,6 +715,7 @@ export function TravelWidget() {
       }
     >
       <div className="p-4 space-y-3">
+        <PlannerRecovery onOpen={onPlanned} />
         {selectedId && <PlaceEnrichmentStatus key={selectedId} tripId={selectedId} />}
         {/* Header: selector + mode switch + save */}
         <div className="flex flex-wrap items-center justify-between gap-2">

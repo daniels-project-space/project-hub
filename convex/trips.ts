@@ -860,6 +860,28 @@ export const applyPlannerDraft = mutation({
   },
 });
 
+/** Recover a saved new-trip result as a separate trip, without changing selection. */
+export const recoverNewPlannerDraft = mutation({
+  args: { ...hubCredentials, draftId: v.id("plannerDrafts") },
+  handler: async (ctx, { draftId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireHubTravelAction(ctx, { vaultToken, vaultSession });
+    const draft = await ctx.db.get(draftId);
+    if (!draft || draft.kind !== "new") throw new Error("New-trip draft not found");
+    if (draft.state === "applied") {
+      if (!draft.tripId || !await ctx.db.get(draft.tripId)) throw new Error("The saved trip is no longer available");
+      return { tripId: draft.tripId };
+    }
+    if ((draft.state !== "ready" && draft.state !== "conflict") || !draft.newTrip || !draft.days || draft.tripId) throw new Error("Planner result is not ready to recover");
+    const newTrip = { ...draft.newTrip, active: false };
+    const tripId = await ctx.db.insert("trips", { ...newTrip, createdAt: Date.now() });
+    await writeItinerary(ctx, tripId, draft.days as PlannedDays);
+    await ctx.db.patch(draftId, { state: "applied", tripId });
+    await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, { tripId });
+    return { tripId };
+  },
+});
+
 export const listPlannerDrafts = query({
   args: { ...hubCredentials, tripId: v.id("trips") },
   handler: async (ctx, { tripId, vaultToken, vaultSession }) => {

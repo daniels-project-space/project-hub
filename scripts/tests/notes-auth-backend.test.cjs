@@ -287,6 +287,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     const restrictedDraft = await client.action(anyApi.plannerFixture.makeNew, {});
     for (const vaultToken of [dataToken, travelToken]) {
       await assert.rejects(client.mutation(anyApi.trips.applyPlannerDraft, { draftId: restrictedDraft, vaultToken }), /Vault authentication required/);
+      await assert.rejects(client.mutation(anyApi.trips.recoverNewPlannerDraft, { draftId: restrictedDraft, vaultToken }), /Vault authentication required/);
     }
     const recovered = await client.mutation(anyApi.trips.applyPlannerDraft, { draftId: restrictedDraft, vaultToken: combinedToken });
     assert.equal(recovered.applied, true);
@@ -309,6 +310,17 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId: a.tripId }), ['travelActions.js:enrichTripPlacesInternal']);
       if (i === 0) assert.equal((await client.query(anyApi.trips.listNewPlannerDrafts, { vaultSession }))[0].tripId, a.tripId);
       await client.mutation(anyApi.trips.remove, { tripId: a.tripId, vaultSession });
+    }
+    for (let i = 0; i < 10; i++) {
+      const draftId = await client.action(anyApi.plannerFixture.makeNew, {});
+      const [a,b] = await Promise.all([
+        client.mutation(anyApi.trips.recoverNewPlannerDraft, { draftId, vaultSession }),
+        client.mutation(i % 2 ? anyApi.trips.applyPlannerDraft : anyApi.trips.recoverNewPlannerDraft, { draftId, vaultSession }),
+      ]);
+      assert.equal(a.tripId,b.tripId);
+      assert.deepEqual((await client.query(anyApi.trips.getFull, { tripId:a.tripId, vaultSession })).items.map(item=>item.title), ['Generated']);
+      assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId:a.tripId }), ['travelActions.js:enrichTripPlacesInternal']);
+      await client.mutation(anyApi.trips.remove, { tripId:a.tripId, vaultSession });
     }
     for (let i = 0; i < 10; i++) {
       const raceTrip = await client.mutation(anyApi.trips.create, { title: `Race ${i}`, vaultSession });
