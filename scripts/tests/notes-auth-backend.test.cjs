@@ -111,20 +111,20 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     assert.deepEqual(await client.query(anyApi.widgets.list,{vaultSession}),[]);
     const event = await client.mutation(anyApi.events.create,{title:'Synthetic event',start:1,vaultSession});
     await assert.rejects(client.query(anyApi.events.list, {}), /Vault authentication required/);
-    for (const [fn,args] of [[anyApi.events.create,{title:'Injected',start:2}],[anyApi.events.add,{title:'Injected',start:2}],[anyApi.events.update,{id:event,title:'Changed'}],[anyApi.events.remove,{id:event}]]) {
+    for (const [fn,args] of [[anyApi.events.create,{title:'Injected',start:2}],[anyApi.events.add,{title:'Injected',start:2}],[anyApi.events.update,{id:event,expectedRevision:0,title:'Changed'}],[anyApi.events.remove,{id:event,expectedRevision:0}]]) {
       await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
     }
     assert.equal((await client.query(anyApi.events.list,{vaultSession}))[0].title,'Synthetic event');
-    await client.mutation(anyApi.events.update,{id:event,title:'Updated',vaultSession});
-    await client.mutation(anyApi.events.remove,{id:event,vaultSession});
+    await client.mutation(anyApi.events.update,{id:event,expectedRevision:0,title:'Updated',vaultSession});
+    await client.mutation(anyApi.events.remove,{id:event,expectedRevision:1,vaultSession});
     const expense = await client.mutation(anyApi.expenses.add,{name:'Synthetic expense',amountGBP:1,vaultSession});
     await assert.rejects(client.query(anyApi.expenses.list, {}), /Vault authentication required/);
-    for (const [fn,args] of [[anyApi.expenses.add,{name:'Injected',amountGBP:2}],[anyApi.expenses.create,{name:'Injected',amountGBP:2}],[anyApi.expenses.update,{id:expense,amountGBP:3}],[anyApi.expenses.remove,{id:expense}],[anyApi.expenses.seedFromV1,{items:[{name:'Injected',amount:3}]}]]) {
+    for (const [fn,args] of [[anyApi.expenses.add,{name:'Injected',amountGBP:2}],[anyApi.expenses.create,{name:'Injected',amountGBP:2}],[anyApi.expenses.update,{id:expense,expectedRevision:0,amountGBP:3}],[anyApi.expenses.remove,{id:expense,expectedRevision:0}],[anyApi.expenses.seedFromV1,{items:[{name:'Injected',amount:3}]}]]) {
       await assert.rejects(client.mutation(fn,args), /Vault authentication required/);
     }
     assert.equal((await client.query(anyApi.expenses.list,{vaultSession}))[0].amountGBP,1);
-    await client.mutation(anyApi.expenses.update,{id:expense,amountGBP:2,vaultSession});
-    await client.mutation(anyApi.expenses.remove,{id:expense,vaultSession});
+    await client.mutation(anyApi.expenses.update,{id:expense,expectedRevision:0,amountGBP:2,vaultSession});
+    await client.mutation(anyApi.expenses.remove,{id:expense,expectedRevision:1,vaultSession});
     await client.mutation(anyApi.settings.set,{key:'fixture',value:'original',vaultSession});
     await assert.rejects(client.query(anyApi.settings.all, {}), /Vault authentication required/);
     await assert.rejects(client.mutation(anyApi.settings.set,{key:'fixture',value:'changed'}), /Vault authentication required/);

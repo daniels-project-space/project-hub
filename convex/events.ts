@@ -59,6 +59,7 @@ export const update = mutation({
   args: {
     ...credentials,
     id: v.id("events"),
+    expectedRevision: v.number(),
     title: v.optional(v.string()),
     start: v.optional(v.number()),
     end: v.optional(v.number()),
@@ -68,23 +69,31 @@ export const update = mutation({
     notes: v.optional(v.string()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { id, start, end, vaultToken, vaultSession, ...rest }) => {
+  handler: async (ctx, { id, expectedRevision, start, end, vaultToken, vaultSession, ...rest }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const current = await ctx.db.get(id);
+    if (!current || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || (current.revision ?? 0) !== expectedRevision || expectedRevision >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Event changed or is no longer available. Review the current event before retrying.");
+    }
     assertFinite("start", start);
     assertFinite("end", end);
     const patch: Record<string, unknown> = {};
     for (const [k, val] of Object.entries({ start, end, ...rest })) {
       if (val !== undefined) patch[k] = val;
     }
-    await ctx.db.patch(id, patch);
+    await ctx.db.patch(id, { ...patch, revision: expectedRevision + 1 });
     return id;
   },
 });
 
 export const remove = mutation({
-  args: { ...credentials, id: v.id("events") },
-  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+  args: { ...credentials, id: v.id("events"), expectedRevision: v.number() },
+  handler: async (ctx, { id, expectedRevision, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const current = await ctx.db.get(id);
+    if (!current || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || (current.revision ?? 0) !== expectedRevision) {
+      throw new Error("Event changed or is no longer available. Review the current event before retrying.");
+    }
     await ctx.db.delete(id);
   },
 });

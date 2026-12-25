@@ -48,6 +48,21 @@ afterEach(() => {
 });
 
 describe("calendar and expense transport recovery", () => {
+  it("keeps an expense draft and its original revision when another tab updates it", async () => {
+    state.expenses = [{ _id: "expense-fixture", name: "Original", amountGBP: 12, createdAt: 1, revision: 3 }];
+    state.updateExpense.mockRejectedValue(new Error("synthetic conflict"));
+    const container = await mount(<ExpensesWidget />);
+    await act(async () => { button("Original", container).click(); });
+    const editor = container.querySelector<HTMLInputElement>("li input")!;
+    await act(async () => { input(editor, "My draft"); });
+    state.expenses = [{ _id: "expense-fixture", name: "Newer", amountGBP: 12, createdAt: 1, revision: 4 }];
+    await act(async () => { root!.render(<ExpensesWidget />); });
+    expect(container.querySelector<HTMLInputElement>("li input")?.value).toBe("My draft");
+    await act(async () => { editor.blur(); await Promise.resolve(); });
+    expect(state.updateExpense).toHaveBeenCalledWith({ id: "expense-fixture", expectedRevision: 3, name: "My draft" });
+    expect(container.textContent).toContain("My draft");
+  });
+
   it("keeps a calendar form and reports uncertainty without repeating an in-flight create", async () => {
     let reject!: (error: Error) => void;
     state.createEvent.mockReturnValue(new Promise((_, fail) => { reject = fail; }));

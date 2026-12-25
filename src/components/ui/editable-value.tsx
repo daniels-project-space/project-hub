@@ -12,6 +12,9 @@ export function EditableValue({
   inputClassName,
   multiline = false,
   type = "text",
+  preserveDraftWhileEditing = false,
+  onEditStart,
+  onEditEnd,
 }: {
   value: string;
   onCommit: (next: string) => void;
@@ -20,14 +23,17 @@ export function EditableValue({
   inputClassName?: string;
   multiline?: boolean;
   type?: "text" | "number";
+  preserveDraftWhileEditing?: boolean;
+  onEditStart?: () => void;
+  onEditEnd?: (changed: boolean) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    setDraft(value);
-  }, [value]);
+    if (!preserveDraftWhileEditing || !editing) setDraft(value);
+  }, [value, editing, preserveDraftWhileEditing]);
 
   useEffect(() => {
     if (editing && inputRef.current) {
@@ -38,12 +44,15 @@ export function EditableValue({
 
   const commit = () => {
     setEditing(false);
-    if (draft !== value) onCommit(draft);
+    const changed = draft !== value;
+    if (changed) onCommit(draft);
+    onEditEnd?.(changed);
   };
 
   const cancel = () => {
     setDraft(value);
     setEditing(false);
+    onEditEnd?.(false);
   };
 
   if (editing) {
@@ -85,7 +94,7 @@ export function EditableValue({
   return (
     <button
       type="button"
-      onClick={() => setEditing(true)}
+      onClick={() => { onEditStart?.(); setEditing(true); }}
       className={cn(
         "text-left hover:bg-paper/[0.04] rounded px-1 -mx-1 transition-colors",
         !value && "text-paper-faint",

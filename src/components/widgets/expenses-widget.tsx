@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 // ---------------------------------------------------------------------------
 interface Expense {
   _id: Id<"expenses">;
+  revision?: number;
   name: string;
   amountGBP: number;
   category?: string;
@@ -95,20 +96,21 @@ function QuickAdd({ onAdd, disabled }: { onAdd: (name: string, amount: number) =
   );
 }
 
-type ExpenseUpdate = { id: Id<"expenses">; name?: string; amountGBP?: number };
+type ExpenseUpdate = { id: Id<"expenses">; expectedRevision: number; name?: string; amountGBP?: number };
 
-function ExpenseEditable({ value, onSave, placeholder, type, className, inputClassName }: {
-  value: string; onSave: (value: string) => Promise<boolean>; placeholder: string;
+function ExpenseEditable({ value, revision, onSave, placeholder, type, className, inputClassName }: {
+  value: string; revision: number; onSave: (value: string, revision: number) => Promise<boolean>; placeholder: string;
   type?: "text" | "number"; className?: string; inputClassName?: string;
 }) {
   const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
+  const editRevision = useRef<number | undefined>(undefined);
   if (saving) return <span aria-busy="true">{draft}</span>;
-  return <EditableValue value={draft ?? value} type={type} placeholder={placeholder} className={className} inputClassName={inputClassName} onCommit={(next) => {
+  return <EditableValue value={draft ?? value} type={type} placeholder={placeholder} className={className} inputClassName={inputClassName} preserveDraftWhileEditing onEditStart={() => { editRevision.current ??= revision; }} onEditEnd={(changed) => { if (!changed && draft === undefined) editRevision.current = undefined; }} onCommit={(next) => {
     if (inFlight.current) return;
     inFlight.current = true; setDraft(next); setSaving(true);
-    void onSave(next).then(saved => { if (saved) setDraft(undefined); })
+    void onSave(next, editRevision.current ?? revision).then(saved => { if (saved) { setDraft(undefined); editRevision.current = undefined; } })
       .finally(() => { inFlight.current = false; setSaving(false); });
   }} />;
 }
@@ -132,15 +134,15 @@ export function ExpensesWidget() {
     finally { active.current.delete(key); }
   }, []);
   const saveExpense = useCallback((args: ExpenseUpdate) => perform(String(args.id), () => updateExpense(args)), [perform, updateExpense]);
-  const deleteExpense = useCallback((id: Id<"expenses">) => perform(String(id), () => removeExpense({ id })), [perform, removeExpense]);
-  const saveName = useCallback((id: Id<"expenses">, value: string) => {
+  const deleteExpense = useCallback((id: Id<"expenses">, expectedRevision: number) => perform(String(id), () => removeExpense({ id, expectedRevision })), [perform, removeExpense]);
+  const saveName = useCallback((id: Id<"expenses">, value: string, expectedRevision: number) => {
     if (!value.trim()) { setOperationError("Enter an expense name."); return Promise.resolve(false); }
-    return saveExpense({ id, name: value.trim() });
+    return saveExpense({ id, expectedRevision, name: value.trim() });
   }, [saveExpense]);
-  const saveAmount = useCallback((id: Id<"expenses">, value: string) => {
+  const saveAmount = useCallback((id: Id<"expenses">, value: string, expectedRevision: number) => {
     const amountGBP = parseFloat(value);
     if (!Number.isFinite(amountGBP) || amountGBP <= 0) { setOperationError("Enter an amount above zero."); return Promise.resolve(false); }
-    return saveExpense({ id, amountGBP });
+    return saveExpense({ id, expectedRevision, amountGBP });
   }, [saveExpense]);
 
   // Total monthly outflow (v1 summed all expense rows as the monthly figure).
@@ -219,7 +221,8 @@ export function ExpensesWidget() {
                 <div className="flex-1 min-w-0 text-sm text-paper truncate">
                   <ExpenseEditable
                     value={exp.name}
-                    onSave={(name) => saveName(exp._id, name)}
+                    revision={exp.revision ?? 0}
+                    onSave={(name, revision) => saveName(exp._id, name, revision)}
                     placeholder="Name…"
                     className="w-full text-sm"
                   />
@@ -227,8 +230,9 @@ export function ExpensesWidget() {
                 <div className="shrink-0 font-mono text-[13px] text-rose-soft tabular-nums">
                   <ExpenseEditable
                     value={String(exp.amountGBP)}
+                    revision={exp.revision ?? 0}
                     type="number"
-                    onSave={(value) => saveAmount(exp._id, value)}
+                    onSave={(value, revision) => saveAmount(exp._id, value, revision)}
                     placeholder="0"
                     className={cn("text-right", "before:content-['£'] before:opacity-60")}
                     inputClassName="w-20 text-right"
@@ -236,7 +240,7 @@ export function ExpensesWidget() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void deleteExpense(exp._id)}
+                  onClick={() => void deleteExpense(exp._id, exp.revision ?? 0)}
                   aria-label="Delete expense"
                   className="shrink-0 opacity-0 group-hover:opacity-100 text-paper-faint hover:text-rose-soft transition-colors"
                 >
@@ -283,9 +287,9 @@ function ExpandedExpensesSheet({
   expenses: Expense[] | undefined;
   total: number;
   accrued: number;
-  saveName: (id: Id<"expenses">, value: string) => Promise<boolean>;
-  saveAmount: (id: Id<"expenses">, value: string) => Promise<boolean>;
-  removeExpense: (id: Id<"expenses">) => Promise<boolean>;
+  saveName: (id: Id<"expenses">, value: string, revision: number) => Promise<boolean>;
+  saveAmount: (id: Id<"expenses">, value: string, revision: number) => Promise<boolean>;
+  removeExpense: (id: Id<"expenses">, revision: number) => Promise<boolean>;
   error?: string;
 }) {
   const groups = useMemo(() => {
@@ -357,7 +361,8 @@ function ExpandedExpensesSheet({
                       <div className="flex-1 min-w-0 text-sm text-paper truncate">
                         <ExpenseEditable
                           value={exp.name}
-                          onSave={(name) => saveName(exp._id, name)}
+                          revision={exp.revision ?? 0}
+                          onSave={(name, revision) => saveName(exp._id, name, revision)}
                           placeholder="Name…"
                           className="w-full text-sm"
                         />
@@ -373,8 +378,9 @@ function ExpandedExpensesSheet({
                       <div className="shrink-0 font-mono text-[13px] text-rose-soft tabular-nums">
                         <ExpenseEditable
                           value={String(exp.amountGBP)}
+                          revision={exp.revision ?? 0}
                           type="number"
-                          onSave={(value) => saveAmount(exp._id, value)}
+                          onSave={(value, revision) => saveAmount(exp._id, value, revision)}
                           placeholder="0"
                           className={cn("text-right", "before:content-['£'] before:opacity-60")}
                           inputClassName="w-20 text-right"
@@ -382,7 +388,7 @@ function ExpandedExpensesSheet({
                       </div>
                       <button
                         type="button"
-                        onClick={() => void removeExpense(exp._id)}
+                        onClick={() => void removeExpense(exp._id, exp.revision ?? 0)}
                         aria-label="Delete expense"
                         className="shrink-0 opacity-0 group-hover:opacity-100 text-paper-faint hover:text-rose-soft transition-colors"
                       >

@@ -144,7 +144,7 @@ describe("events CRUD", () => {
       start: 1000,
       location: "HQ",
     });
-    await c.mutation(api.events.update, { id, title: "renamed" });
+    await c.mutation(api.events.update, { id, expectedRevision: 0, title: "renamed" });
     const [e] = await c.query(api.events.list, {});
     expect(e.title).toBe("renamed");
     expect(e.location).toBe("HQ"); // untouched
@@ -153,7 +153,7 @@ describe("events CRUD", () => {
   it("remove deletes the event", async () => {
     const c = t();
     const id = await c.mutation(api.events.create, { title: "x", start: 1 });
-    await c.mutation(api.events.remove, { id });
+    await c.mutation(api.events.remove, { id, expectedRevision: 0 });
     expect(await c.query(api.events.list, {})).toEqual([]);
   });
 

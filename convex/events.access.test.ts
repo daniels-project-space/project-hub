@@ -15,8 +15,8 @@ describe("private calendar authorization", () => {
     await expect(c.query(api.events.list, {})).rejects.toThrow();
     await expect(c.mutation(api.events.create, { title: "Injected", start: 2 })).rejects.toThrow();
     await expect(c.mutation(api.events.add, { title: "Injected", start: 2 })).rejects.toThrow();
-    await expect(c.mutation(api.events.update, { id, title: "Changed" })).rejects.toThrow();
-    await expect(c.mutation(api.events.remove, { id })).rejects.toThrow();
+    await expect(c.mutation(api.events.update, { id, expectedRevision: 0, title: "Changed" })).rejects.toThrow();
+    await expect(c.mutation(api.events.remove, { id, expectedRevision: 0 })).rejects.toThrow();
     expect(await c.run(async (ctx) => ctx.db.query("events").collect())).toMatchObject([{ title: "Synthetic event" }]);
   });
 
@@ -25,7 +25,7 @@ describe("private calendar authorization", () => {
     const c = convexTest(schema, modules);
     const vaultSession = createVaultSession();
     const id = await c.mutation(api.events.create, { title: "Owner", start: 1, vaultSession });
-    await c.mutation(api.events.update, { id, title: "Updated", vaultSession });
+    await c.mutation(api.events.update, { id, expectedRevision: 0, title: "Updated", vaultSession });
     const rows = await c.query(api.events.list, { vaultSession });
     expect(rows[0].title).toBe("Updated");
     expect(rows[0]).not.toHaveProperty("vaultSession");
@@ -37,13 +37,13 @@ describe("private calendar authorization", () => {
     });
     expect((await c.query(api.events.list, { vaultToken: reader })).length).toBe(1);
     for (const vaultToken of [reader, revoked, "invalid"]) {
-      await expect(c.mutation(api.events.remove, { id, vaultToken })).rejects.toThrow();
+      await expect(c.mutation(api.events.remove, { id, expectedRevision: 1, vaultToken })).rejects.toThrow();
     }
     await expect(c.query(api.events.list, { vaultToken: revoked })).rejects.toThrow();
     await expect(c.query(api.events.list, { vaultToken: writer, vaultSession })).rejects.toThrow("exactly one");
     const added = await c.mutation(api.events.add, { title: "Scoped writer", start: 2, vaultToken: writer });
-    await c.mutation(api.events.remove, { id: added, vaultToken: writer });
-    await c.mutation(api.events.remove, { id, vaultSession });
+    await c.mutation(api.events.remove, { id: added, expectedRevision: 0, vaultToken: writer });
+    await c.mutation(api.events.remove, { id, expectedRevision: 1, vaultSession });
     expect(await c.query(api.events.list, { vaultSession })).toEqual([]);
   });
 });

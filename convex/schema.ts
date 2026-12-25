@@ -83,6 +83,7 @@ export default defineSchema({
   // `source` (optional, additive/backward-compatible) tags the origin of a row,
   // e.g. "trip" for events created by trips.saveToCalendar. Absent = manual.
   events: defineTable({
+    revision: v.optional(v.number()), // Missing on legacy records means revision zero.
     title: v.string(),
     start: v.number(),
     end: v.optional(v.number()),
@@ -178,6 +179,7 @@ export default defineSchema({
   // `amountGBP` holds v1's `amount` (GBP). category/recurring/dueDay are additive
   // (v1 had none) — optional so the migration maps cleanly.
   expenses: defineTable({
+    revision: v.optional(v.number()), // Missing on legacy records means revision zero.
     name: v.string(),
     amountGBP: v.number(),
     category: v.optional(v.string()),

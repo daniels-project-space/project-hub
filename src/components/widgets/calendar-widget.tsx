@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 
 type CalendarEvent = {
   _id: Id<"events">;
+  revision?: number;
   title: string;
   start: number;
   end?: number;
@@ -621,6 +622,7 @@ export function CalendarWidget() {
       } else if (sheet.kind === "edit") {
         await updateEvent({
           id: sheet.event._id,
+          expectedRevision: sheet.event.revision ?? 0,
           title: form.title.trim(),
           start: startMs,
           end: endMs,
@@ -647,7 +649,7 @@ export function CalendarWidget() {
     setOperationError(undefined);
     setSaving(true);
     try {
-      await removeEvent({ id: sheet.event._id });
+      await removeEvent({ id: sheet.event._id, expectedRevision: sheet.event.revision ?? 0 });
       setSheet({ kind: "month" });
     } catch {
       setOperationError("The calendar change could not be confirmed. Check the calendar before trying again.");

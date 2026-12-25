@@ -15,8 +15,8 @@ describe("private expense authorization", () => {
     await expect(c.query(api.expenses.list, {})).rejects.toThrow();
     await expect(c.mutation(api.expenses.add, { name: "Injected", amountGBP: 2 })).rejects.toThrow();
     await expect(c.mutation(api.expenses.create, { name: "Injected", amountGBP: 2 })).rejects.toThrow();
-    await expect(c.mutation(api.expenses.update, { id, amountGBP: 3 })).rejects.toThrow();
-    await expect(c.mutation(api.expenses.remove, { id })).rejects.toThrow();
+    await expect(c.mutation(api.expenses.update, { id, expectedRevision: 0, amountGBP: 3 })).rejects.toThrow();
+    await expect(c.mutation(api.expenses.remove, { id, expectedRevision: 0 })).rejects.toThrow();
     await expect(c.mutation(api.expenses.seedFromV1, { items: [{ name: "Injected", amount: 4 }] })).rejects.toThrow();
     expect(await c.run(async (ctx) => ctx.db.query("expenses").collect())).toMatchObject([{ name: "Synthetic expense", amountGBP: 1 }]);
   });
@@ -26,7 +26,7 @@ describe("private expense authorization", () => {
     const c = convexTest(schema, modules);
     const vaultSession = createVaultSession();
     const id = await c.mutation(api.expenses.add, { name: "Owner", amountGBP: 1, vaultSession });
-    await c.mutation(api.expenses.update, { id, amountGBP: 2, vaultSession });
+    await c.mutation(api.expenses.update, { id, expectedRevision: 0, amountGBP: 2, vaultSession });
     const rows = await c.query(api.expenses.list, { vaultSession });
     expect(rows[0].amountGBP).toBe(2);
     expect(rows[0]).not.toHaveProperty("vaultSession");
@@ -38,13 +38,13 @@ describe("private expense authorization", () => {
     });
     expect((await c.query(api.expenses.list, { vaultToken: reader })).length).toBe(1);
     for (const vaultToken of [reader, revoked, "invalid"]) {
-      await expect(c.mutation(api.expenses.remove, { id, vaultToken })).rejects.toThrow();
+      await expect(c.mutation(api.expenses.remove, { id, expectedRevision: 1, vaultToken })).rejects.toThrow();
     }
     await expect(c.query(api.expenses.list, { vaultToken: revoked })).rejects.toThrow();
     await expect(c.query(api.expenses.list, { vaultToken: writer, vaultSession })).rejects.toThrow("exactly one");
     const added = await c.mutation(api.expenses.create, { name: "Scoped writer", amountGBP: 3, vaultToken: writer });
     expect((await c.mutation(api.expenses.seedFromV1, { items: [{ name: "Fixture", amount: 4 }], vaultToken: writer })).inserted).toBe(1);
-    await c.mutation(api.expenses.remove, { id: added, vaultToken: writer });
-    await c.mutation(api.expenses.remove, { id, vaultSession });
+    await c.mutation(api.expenses.remove, { id: added, expectedRevision: 0, vaultToken: writer });
+    await c.mutation(api.expenses.remove, { id, expectedRevision: 1, vaultSession });
   });
 });

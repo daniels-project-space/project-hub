@@ -63,6 +63,7 @@ export const update = mutation({
   args: {
     ...credentials,
     id: v.id("expenses"),
+    expectedRevision: v.number(),
     name: v.optional(v.string()),
     amountGBP: v.optional(v.number()),
     category: v.optional(v.string()),
@@ -70,23 +71,31 @@ export const update = mutation({
     dueDay: v.optional(v.number()),
     ownerId: v.optional(v.string()),
   },
-  handler: async (ctx, { id, amountGBP, dueDay, vaultToken, vaultSession, ...rest }) => {
+  handler: async (ctx, { id, expectedRevision, amountGBP, dueDay, vaultToken, vaultSession, ...rest }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const current = await ctx.db.get(id);
+    if (!current || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || (current.revision ?? 0) !== expectedRevision || expectedRevision >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Expense changed or is no longer available. Review the current expense before retrying.");
+    }
     assertFinite("amountGBP", amountGBP);
     assertFinite("dueDay", dueDay);
     const patch: Record<string, unknown> = {};
     for (const [k, val] of Object.entries({ amountGBP, dueDay, ...rest })) {
       if (val !== undefined) patch[k] = val;
     }
-    await ctx.db.patch(id, patch);
+    await ctx.db.patch(id, { ...patch, revision: expectedRevision + 1 });
     return id;
   },
 });
 
 export const remove = mutation({
-  args: { ...credentials, id: v.id("expenses") },
-  handler: async (ctx, { id, vaultToken, vaultSession }) => {
+  args: { ...credentials, id: v.id("expenses"), expectedRevision: v.number() },
+  handler: async (ctx, { id, expectedRevision, vaultToken, vaultSession }) => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const current = await ctx.db.get(id);
+    if (!current || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || (current.revision ?? 0) !== expectedRevision) {
+      throw new Error("Expense changed or is no longer available. Review the current expense before retrying.");
+    }
     await ctx.db.delete(id);
   },
 });
