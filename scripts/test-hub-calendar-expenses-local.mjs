@@ -52,7 +52,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     fs.writeFileSync(path.join(app,'src/components/settings-provider.tsx'),`"use client"; export function useSettings(){return {get:(_key:string,fallback:unknown)=>fallback}}`);
     fs.writeFileSync(path.join(app,'src/components/weather-chip.tsx'),`"use client"; export function WeatherChip(){return null}`);
     fs.writeFileSync(path.join(app,'src/app/providers.tsx'),`"use client"; import {HubTransportProvider} from "@/lib/hub-react"; import {TodosProvider} from "@/lib/todos-client"; export function Providers({children}:{children:React.ReactNode}){return <HubTransportProvider><TodosProvider>{children}</TodosProvider></HubTransportProvider>}`);
-    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {TodoWidget} from "@/components/widgets/todo-widget"; import {HuntsWidget} from "@/components/widgets/hunts-widget"; import {WealthWidget} from "@/components/widgets/wealth-widget"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><button id="fixture-login" onClick={()=>notifyHubSessionChange(true)}>Fixture login</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/><TodoWidget/><HuntsWidget/><WealthWidget/></main>}`);
+    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {TopBar} from "@/components/top-bar"; import {CommandCenter} from "@/components/command-center"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {IdeaWidget} from "@/components/widgets/idea-widget"; import {ChannelIdeaWidget} from "@/components/widgets/channel-idea-widget"; import {MusicWidget} from "@/components/widgets/music-widget"; import {TodoWidget} from "@/components/widgets/todo-widget"; import {HuntsWidget} from "@/components/widgets/hunts-widget"; import {WealthWidget} from "@/components/widgets/wealth-widget"; import {CalendarExportControl} from "@/components/travel/calendar-export-control"; import {useHubQuery} from "@/lib/hub-react"; import {api} from "../../convex/_generated/api"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; function FixtureCalendarExport(){const {data}=useHubQuery(api.trips.list);const trip=data?.find(t=>t.title==="Synthetic browser export");return <CalendarExportControl tripId={trip?._id??null} hasItems={!!trip}/>}; export default function Page(){return <main><TopBar/><CommandCenter/><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><button id="fixture-login" onClick={()=>notifyHubSessionChange(true)}>Fixture login</button><CalendarWidget/><ExpensesWidget/><IdeaWidget/><ChannelIdeaWidget/><MusicWidget/><TodoWidget/><HuntsWidget/><WealthWidget/><FixtureCalendarExport/></main>}`);
     const p=await port(),site=await port(),web=await port(),debug=await port(),url=`http://127.0.0.1:${p}`,origin=`http://127.0.0.1:${web}`;
     server=spawn(backend,['--interface','127.0.0.1','--port',String(p),'--site-proxy-port',String(site),'--instance-name',instance,'--instance-secret',backendSecret,'--disable-beacon',path.join(tmp,'db.sqlite')],{cwd:app,stdio:'ignore'});
     await until(async()=>{try{return(await fetch(url+'/version')).ok}catch{return false}},'local backend');
@@ -142,6 +142,29 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       }
     }
     console.log('Forty real-backend update/update and update/delete races passed.');
+    for (let i=0;i<5;i++) {
+      const tripId=await client.mutation(anyApi.trips.create,{title:'Synthetic calendar export',vaultSession:session});
+      const dayId=await client.mutation(anyApi.trips.addDay,{tripId,dayIndex:0,date:'2035-02-01',vaultSession:session});
+      await client.mutation(anyApi.trips.addItem,{tripId,dayId,kind:'place',title:'Synthetic export '+i,startTime:'12:00',vaultSession:session});
+      const results=await Promise.all([
+        client.mutation(anyApi.trips.saveToCalendar,{tripId,vaultSession:session}),
+        rival.mutation(anyApi.trips.saveToCalendar,{tripId,vaultSession:session}),
+      ]);
+      assert.equal(results.reduce((sum,result)=>sum+result.inserted,0),1);
+      assert.equal(results.reduce((sum,result)=>sum+result.alreadyExported,0),1);
+      const events=(await client.query(anyApi.events.list,{vaultSession:session})).filter(event=>event.title==='Synthetic export '+i);
+      assert.equal(events.length,1);
+      await client.mutation(anyApi.events.update,{id:events[0]._id,expectedRevision:0,title:'Edited export '+i,vaultSession:session});
+      assert.equal((await client.mutation(anyApi.trips.saveToCalendar,{tripId,vaultSession:session})).needsReview,1);
+      assert.ok((await client.query(anyApi.events.list,{vaultSession:session})).some(event=>event.title==='Edited export '+i));
+      await client.mutation(anyApi.events.remove,{id:events[0]._id,expectedRevision:1,vaultSession:session});
+      assert.equal((await client.mutation(anyApi.trips.saveToCalendar,{tripId,vaultSession:session})).removed,1);
+      await client.mutation(anyApi.trips.remove,{tripId,vaultSession:session});
+    }
+    console.log('Five concurrent calendar export races created one event each and preserved edits and removals.');
+    const browserExportTrip=await client.mutation(anyApi.trips.create,{title:'Synthetic browser export',vaultSession:session});
+    const browserExportDay=await client.mutation(anyApi.trips.addDay,{tripId:browserExportTrip,dayIndex:0,date:'2036-03-01',vaultSession:session});
+    await client.mutation(anyApi.trips.addItem,{tripId:browserExportTrip,dayId:browserExportDay,kind:'place',title:'Synthetic exported event',startTime:'12:00',vaultSession:session});
     const activeHunts=[];
     for(let i=0;i<9;i++) activeHunts.push(await client.mutation(anyApi.hunts.add,{query:`Synthetic capacity ${i}`,vaultSession:session}));
     const paused=[];
@@ -325,6 +348,21 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     assert.ok(lostAsset);await client.mutation(anyApi.wealth.removeAsset,{id:lostAsset._id,expectedRevision:lostAsset.revision,vaultSession:session});
     await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Close').click()`);
     console.log('Actual Wealth widget preserved a stale draft and an uncertain committed asset creation without retry.');
+    await until(()=>first.eval(`[...document.querySelectorAll('button')].some(x=>x.textContent.includes('Save → Calendar')&&!x.disabled)`),'calendar export control ready',300);
+    await intercept('Response');
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Save → Calendar')).click()`);
+    await endIntercept('lost calendar export response injected');
+    await until(()=>first.eval(`document.body.innerText.includes('Export could not be confirmed')`),'uncertain export shown',300);
+    assert.equal(count,1);
+    let exported=(await client.query(anyApi.events.list,{vaultSession:session})).filter(event=>event.title==='Synthetic exported event');
+    assert.equal(exported.length,1);
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Save → Calendar')).click()`);
+    await until(()=>first.eval(`document.body.innerText.includes('1 already exported')`),'export replay reports existing event',300);
+    exported=(await client.query(anyApi.events.list,{vaultSession:session})).filter(event=>event.title==='Synthetic exported event');
+    assert.equal(exported.length,1);
+    await client.mutation(anyApi.events.remove,{id:exported[0]._id,expectedRevision:0,vaultSession:session});
+    await client.mutation(anyApi.trips.remove,{tripId:browserExportTrip,vaultSession:session});
+    console.log('Actual export control recovered a committed response loss without a duplicate event.');
     await setInput('input[placeholder="Search..."]','Synthetic protected');
     await until(()=>first.eval(`document.body.innerText.includes('Synthetic protected project')&&document.body.innerText.includes('Synthetic protected todo')`),'private search results',300);
     await first.eval(`document.querySelector('input[placeholder="Search..."]').blur()`);

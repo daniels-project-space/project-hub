@@ -95,6 +95,12 @@ export default defineSchema({
     ownerId: v.optional(v.string()),
   }).index("by_start", ["start"]),
 
+  // An export receipt remains after the event is deleted so a replay cannot
+  // silently recreate something the owner intentionally removed.
+  tripCalendarExports: defineTable({
+    tripId: v.id("trips"), itemId: v.id("tripItems"), eventId: v.id("events"), createdAt: v.number(),
+  }).index("by_item", ["itemId"]),
+
   // To-do items (W2). Priority, due dates, tags, project linkage.
   todos: defineTable({
     text: v.string(),

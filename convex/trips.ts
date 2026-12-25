@@ -424,10 +424,11 @@ export const setItemStatus = mutation({
  *    location ← item.address
  *    notes    ← item.description
  *    source   ← "trip" (additive tag so trip-sourced events are identifiable)
- *  Items without a resolvable date are skipped. Returns the count inserted. */
+ *  Items without a resolvable date are reported as skipped. Existing exports,
+ *  removals and ambiguous or changed events are reported without overwriting. */
 export const saveToCalendar = mutation({
   args: { ...hubCredentials, tripId: v.id("trips") },
-  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<{ inserted: number }> => {
+  handler: async (ctx, { tripId , vaultToken, vaultSession }): Promise<{ inserted: number; alreadyExported: number; removed: number; needsReview: number; undated: number }> => {
     await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
     const days = await ctx.db
       .query("tripDays")
@@ -441,13 +442,32 @@ export const saveToCalendar = mutation({
       .withIndex("by_trip", (q) => q.eq("tripId", tripId))
       .collect();
 
-    let inserted = 0;
+    let inserted = 0, alreadyExported = 0, removed = 0, needsReview = 0, undated = 0;
     for (const it of items) {
       const date = dateByDay.get(it.dayId);
       const start = toEpochMs(date, it.startTime);
-      if (start === undefined) continue; // undated → not a calendar event
       const end = toEpochMs(date, it.endTime);
-      await ctx.db.insert("events", {
+      const receipt = await ctx.db.query("tripCalendarExports").withIndex("by_item", q => q.eq("itemId", it._id)).unique();
+      if (receipt) {
+        if (receipt.tripId !== tripId) throw new Error("Trip export identity does not match.");
+        const event = await ctx.db.get(receipt.eventId);
+        if (!event) removed++;
+        else if (start === undefined || event.title !== it.title || event.start !== start ||
+          (event.end ?? null) !== (end ?? null) || event.allDay !== !it.startTime ||
+          (event.location ?? null) !== (it.address ?? null) || (event.notes ?? null) !== (it.description ?? null)) needsReview++;
+        else alreadyExported++;
+        continue;
+      }
+      if (start === undefined) { undated++; continue; }
+      // Older exports have no item identity. An exact match is ambiguous; do
+      // not guess ownership or overwrite the existing event. Large same-time
+      // sets also need review instead of an unbounded scan or false certainty.
+      const sameTime = await ctx.db.query("events").withIndex("by_start", q => q.eq("start", start)).take(101);
+      if (sameTime.length > 100 || sameTime.some(event => event.source === "trip" && event.title === it.title)) {
+        needsReview++;
+        continue;
+      }
+      const eventId = await ctx.db.insert("events", {
         title: it.title,
         start,
         end,
@@ -457,9 +477,10 @@ export const saveToCalendar = mutation({
         notes: it.description,
         source: "trip",
       });
+      await ctx.db.insert("tripCalendarExports", { tripId, itemId: it._id, eventId, createdAt: Date.now() });
       inserted += 1;
     }
-    return { inserted };
+    return { inserted, alreadyExported, removed, needsReview, undated };
   },
 });
 

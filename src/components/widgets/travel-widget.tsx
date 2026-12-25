@@ -23,7 +23,6 @@ import {
   Sparkles,
   Mic,
   Loader2,
-  CalendarPlus,
   ChevronDown,
   Check,
   Map as MapIcon,
@@ -41,6 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useQuery, useMutation, useAction } from "convex/react";
+import { CalendarExportControl } from "@/components/travel/calendar-export-control";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { WidgetSlot } from "../widget-slot";
@@ -573,7 +573,6 @@ export function TravelWidget() {
   const removeItem = useMutation(api.trips.removeItem);
   const reorderItems = useMutation(api.trips.reorderItems);
   const setItemStatus = useMutation(api.trips.setItemStatus);
-  const saveToCalendar = useMutation(api.trips.saveToCalendar);
 
   // Local override of which trip is shown; null → derive from data.
   const [override, setOverride] = useState<Id<"trips"> | null>(null);
@@ -750,17 +749,6 @@ export function TravelWidget() {
     )
     .filter((r) => r.length >= 2);
 
-  const handleSave = async () => {
-    if (!selectedId) return;
-    try {
-      const res = await saveToCalendar({ tripId: selectedId });
-      setSaveMsg(`Saved ${res?.inserted ?? 0} item(s) to calendar`);
-    } catch {
-      setSaveMsg("Could not save to calendar");
-    }
-    setTimeout(() => setSaveMsg(null), 3500);
-  };
-
   const handleAddItem = (dayId: Id<"tripDays">) => {
     if (!selectedId) return;
     void addItem({
@@ -800,7 +788,7 @@ export function TravelWidget() {
           </div>
           <div className="flex items-center gap-2">
             {saveMsg && (
-              <span className="text-[11px] text-emerald-soft">{saveMsg}</span>
+              <span role="status" className="text-[11px] text-paper-dim">{saveMsg}</span>
             )}
             {selectedId && (
               <Link
@@ -812,14 +800,7 @@ export function TravelWidget() {
                 <Maximize2 className="h-3.5 w-3.5" /> Expand
               </Link>
             )}
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={!selectedId || items.length === 0}
-              className="flex items-center gap-1.5 rounded-lg border border-rule-soft/50 bg-ink-2/40 px-2.5 py-1.5 text-[11px] font-mono uppercase tracking-[0.14em] text-paper-faint hover:text-paper hover:border-brass/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              <CalendarPlus className="h-3.5 w-3.5" /> Save → Calendar
-            </button>
+            <CalendarExportControl tripId={selectedId} hasItems={items.length > 0} />
           </div>
         </div>
 
