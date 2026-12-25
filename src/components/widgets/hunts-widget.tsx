@@ -18,8 +18,9 @@
  * (list/add/update/remove/runNow) + wealth.getLivePrices for the sparkline.
  * NO Aria endpoint is called anywhere.
  */
-import { useState, useMemo } from "react";
-import { useQuery, useMutation, useAction } from "convex/react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { useHubAction, useHubMutation, useHubQuery } from "@/lib/hub-react";
+import { listHuntRequests, recordHuntRequest, removeHuntRequest, type HuntRequest } from "@/lib/hunt-request-journal";
 import {
   Bell,
   Target,
@@ -70,19 +71,69 @@ const inputCls =
   "font-mono text-[11px] text-paper placeholder:text-paper-faint/60 " +
   "focus:outline-none focus:border-brass/50";
 
+const JOURNAL_EVENT = "project-hub:hunt-journal-changed";
+
+function RequestStatus({ request, onResolved }: { request: HuntRequest; onResolved: (request: HuntRequest) => void }) {
+  const { data, error } = useHubQuery(api.hunts.getRunRequest, { id: request.huntId as Id<"hunts">, requestId: request.requestId });
+  const state = error ? "Status unavailable; check again after reconnecting." : data === undefined ? "Loading request status…" : data === null ? "Outcome not yet known. This request may still arrive; do not start another check." :
+    data.state === "completed" ? `Completed: ${data.result?.summary ?? "Result unavailable"}` :
+    data.state === "blocked" ? "Blocked before any provider request. Review the hunt before resuming." :
+    data.state === "running" ? "Check in progress." : "Outcome uncertain; review before starting another check.";
+  return <div className="font-mono text-[10px] text-amber" role="status">{state}{data && (data.state === "completed" || data.state === "blocked") && <button type="button" className="ml-2 underline" onClick={() => onResolved(request)}>Dismiss status</button>}</div>;
+}
+
 export function HuntsWidget() {
-  const alerts = useQuery(api.alerts.list);
-  const hunts = useQuery(api.hunts.list);
-  const livePrices = useQuery(api.wealth.getLivePrices);
+  const { data: alerts, error: alertsError } = useHubQuery(api.alerts.list);
+  const { data: hunts, error: huntsError } = useHubQuery(api.hunts.list);
+  const { data: livePrices } = useHubQuery(api.wealth.getLivePrices);
 
-  const addAlert = useMutation(api.alerts.add);
-  const updateAlert = useMutation(api.alerts.update);
-  const removeAlert = useMutation(api.alerts.remove);
+  const addAlert = useHubMutation(api.alerts.add);
+  const removeAlert = useHubMutation(api.alerts.remove);
+  const addHunt = useHubMutation(api.hunts.add);
+  const updateHunt = useHubMutation(api.hunts.update);
+  const removeHunt = useHubMutation(api.hunts.remove);
+  const clearBlocked = useHubMutation(api.hunts.clearBlocked);
+  const runHuntNow = useHubAction(api.hunts.runNow);
+  const [requests, setRequests] = useState<HuntRequest[] | null>(null);
+  const [operationError, setOperationError] = useState("");
+  const submitting = useRef(new Set<string>());
 
-  const addHunt = useMutation(api.hunts.add);
-  const updateHunt = useMutation(api.hunts.update);
-  const removeHunt = useMutation(api.hunts.remove);
-  const runHuntNow = useAction(api.hunts.runNow);
+  useEffect(() => {
+    const refresh = () => {
+      try { setRequests(listHuntRequests(window.localStorage)); }
+      catch { setRequests(null); setOperationError("Saved check requests are unavailable. Checks are disabled until storage is accessible."); }
+    };
+    refresh();
+    window.addEventListener("storage", refresh);
+    window.addEventListener(JOURNAL_EVENT, refresh);
+    return () => { window.removeEventListener("storage", refresh); window.removeEventListener(JOURNAL_EVENT, refresh); };
+  }, []);
+  function journalChanged() { window.dispatchEvent(new Event(JOURNAL_EVENT)); }
+  function resolveRequest(request: HuntRequest) {
+    try { removeHuntRequest(window.localStorage, request); journalChanged(); }
+    catch { setOperationError("The saved check status could not be cleared."); }
+  }
+  async function checkHunt(hunt: HuntRow) {
+    if (submitting.current.has(hunt._id)) return;
+    submitting.current.add(hunt._id);
+    try {
+      if (listHuntRequests(window.localStorage).some(request => request.huntId === hunt._id)) {
+        setOperationError("Review the saved check status before starting another check."); return;
+      }
+      const request = { huntId: hunt._id, requestId: crypto.randomUUID(), expectedRevision: hunt.revision ?? 0 };
+      recordHuntRequest(window.localStorage, request);
+      journalChanged();
+      const result = await runHuntNow({ id: hunt._id, requestId: request.requestId, expectedRevision: request.expectedRevision });
+      if ("skipped" in result && (result.reason === "stale" || !result.reason)) {
+        resolveRequest(request);
+        setOperationError(result.reason === "stale" ? "The hunt changed. Review it before checking again." : "The check did not start. Review the hunt state.");
+      }
+    } catch { setOperationError("The check could not be confirmed. Review its saved status before starting another."); }
+    finally { submitting.current.delete(hunt._id); }
+  }
+  async function perform(operation: () => Promise<unknown>) {
+    try { await operation(); } catch { setOperationError("The change could not be confirmed. Check the current state before trying again."); }
+  }
 
   // add-alert form state
   const [aSymbol, setASymbol] = useState("");
@@ -110,19 +161,18 @@ export function HuntsWidget() {
   const activeCount = activeAlerts.length + activeHunts.length;
 
   async function submitAlert() {
+    if (!alerts) return;
     const sym = aSymbol.trim();
     const thr = parseFloat(aThreshold);
     if (!sym || !Number.isFinite(thr)) return;
-    await addAlert({ symbol: sym, kind: aKind, threshold: thr });
-    setASymbol("");
-    setAThreshold("");
+    await perform(async () => { await addAlert({ symbol: sym, kind: aKind, threshold: thr }); setASymbol(""); setAThreshold(""); });
   }
 
   async function submitHunt() {
+    if (!hunts) return;
     const q = hQuery.trim();
     if (!q) return;
-    await addHunt({ query: q, schedule: hSchedule });
-    setHQuery("");
+    await perform(async () => { await addHunt({ query: q, schedule: hSchedule }); setHQuery(""); });
   }
 
   const loading = alerts === undefined || hunts === undefined;
@@ -131,7 +181,7 @@ export function HuntsWidget() {
     <WidgetSlot
       size="medium"
       label="Hunts · Alerts"
-      status={`${activeCount} active`}
+      status={alertsError || huntsError ? "Unavailable" : loading ? "Loading" : `${activeCount} active`}
       action={
         <button
           type="button"
@@ -144,6 +194,7 @@ export function HuntsWidget() {
       }
     >
       <div className="p-4 space-y-4">
+        {(alertsError || huntsError || operationError) && <p role="alert" className="font-mono text-[10px] text-amber">{operationError || "Hunts and alerts could not be loaded. Sign in or try reconnecting."}</p>}
         {/* market pulse sparkline */}
         {sparkData.length > 1 && (
           <div className="rounded-lg border border-rule-soft/50 px-3 py-2">
@@ -208,6 +259,7 @@ export function HuntsWidget() {
               type="button"
               onClick={submitAlert}
               aria-label="Add alert"
+              disabled={!alerts}
               className="rounded-md border border-brass/40 bg-brass/[0.08] px-2 text-brass hover:bg-brass/[0.16]"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -215,7 +267,9 @@ export function HuntsWidget() {
           </div>
 
           {/* alert list */}
-          {activeAlerts.length === 0 ? (
+          {alerts === undefined ? (
+            <p className="font-mono text-[10px] text-paper-faint px-1">{alertsError ? "Alerts unavailable." : "Loading…"}</p>
+          ) : activeAlerts.length === 0 ? (
             <p className="font-mono text-[10px] text-paper-faint px-1">
               No active alerts.
             </p>
@@ -238,7 +292,7 @@ export function HuntsWidget() {
                   )}
                   <button
                     type="button"
-                    onClick={() => removeAlert({ id: a._id as Id<"alerts"> })}
+                    onClick={() => void perform(() => removeAlert({ id: a._id as Id<"alerts"> }))}
                     aria-label="Remove alert"
                     className="ml-auto text-paper-faint hover:text-rose-soft"
                   >
@@ -283,6 +337,7 @@ export function HuntsWidget() {
               type="button"
               onClick={submitHunt}
               aria-label="Add hunt"
+              disabled={!hunts}
               className="rounded-md border border-brass/40 bg-brass/[0.08] px-2 text-brass hover:bg-brass/[0.16]"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -290,9 +345,9 @@ export function HuntsWidget() {
           </div>
 
           {/* hunt list (includes recently-completed for the "latest result") */}
-          {loading ? (
+          {hunts === undefined ? (
             <p className="font-mono text-[10px] text-paper-faint px-1">
-              Loading…
+              {huntsError ? "Hunts unavailable." : "Loading…"}
             </p>
           ) : (hunts ?? []).length === 0 ? (
             <EmptyState
@@ -313,7 +368,7 @@ export function HuntsWidget() {
                     </span>
                     {!h.active && (
                       <Badge tone="emerald">
-                        <CheckCircle2 className="w-3 h-3" /> done
+                        <CheckCircle2 className="w-3 h-3" /> paused
                       </Badge>
                     )}
                     <span className="ml-auto font-mono text-[9px] text-paper-faint whitespace-nowrap">
@@ -322,7 +377,8 @@ export function HuntsWidget() {
                     {h.active && (
                       <button
                         type="button"
-                        onClick={() => runHuntNow({ id: h._id as Id<"hunts"> })}
+                        onClick={() => void checkHunt(h)}
+                        disabled={requests === null || requests.some(request => request.huntId === h._id) || !!h.runClaim}
                         aria-label="Check now"
                         className="text-paper-faint hover:text-emerald-soft"
                         title="Check now"
@@ -333,10 +389,10 @@ export function HuntsWidget() {
                     <button
                       type="button"
                       onClick={() =>
-                        updateHunt({
+                        void perform(() => updateHunt({
                           id: h._id as Id<"hunts">,
                           active: !h.active,
-                        })
+                        }))
                       }
                       aria-label={h.active ? "Pause hunt" : "Resume hunt"}
                       className="text-paper-faint hover:text-brass"
@@ -346,13 +402,16 @@ export function HuntsWidget() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeHunt({ id: h._id as Id<"hunts"> })}
+                      onClick={() => void perform(() => removeHunt({ id: h._id as Id<"hunts"> }))}
                       aria-label="Remove hunt"
+                      disabled={requests === null || requests.some(request => request.huntId === h._id)}
                       className="text-paper-faint hover:text-rose-soft"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
+                  {(requests ?? []).filter(request => request.huntId === h._id).map(request => <RequestStatus key={request.requestId} request={request} onResolved={resolveRequest} />)}
+                  {h.runClaim && <p className="font-mono text-[10px] text-amber">Run status: {h.runClaim.state}{h.runClaim.state === "blocked" && <button type="button" className="ml-2 underline" onClick={() => void perform(() => clearBlocked({ id: h._id, expectedToken: h.runClaim!.token }))}>Clear blocked state and pause</button>}</p>}
                   {h.lastResult && (
                     <p className="font-mono text-[10px] leading-snug text-paper-dim">
                       <span className="text-paper-faint">
@@ -382,10 +441,12 @@ export function HuntsWidget() {
             <div className="flex items-center gap-1.5">
               <Bell className="w-3.5 h-3.5 text-brass/80" />
               <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-brass/85">
-                All Alerts ({(alerts ?? []).length})
+                All Alerts {alerts ? `(${alerts.length})` : ""}
               </span>
             </div>
-            {(alerts ?? []).length === 0 ? (
+            {alerts === undefined ? (
+              <p className="font-mono text-[10px] text-paper-faint px-1">Alerts unavailable.</p>
+            ) : alerts.length === 0 ? (
               <p className="font-mono text-[10px] text-paper-faint px-1">
                 No alerts yet.
               </p>
@@ -424,10 +485,12 @@ export function HuntsWidget() {
             <div className="flex items-center gap-1.5">
               <Target className="w-3.5 h-3.5 text-brass/80" />
               <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-brass/85">
-                All Hunts ({(hunts ?? []).length})
+                All Hunts {hunts ? `(${hunts.length})` : ""}
               </span>
             </div>
-            {(hunts ?? []).length === 0 ? (
+            {hunts === undefined ? (
+              <p className="font-mono text-[10px] text-paper-faint px-1">Hunts unavailable.</p>
+            ) : hunts.length === 0 ? (
               <p className="font-mono text-[10px] text-paper-faint px-1">
                 No hunts yet.
               </p>
@@ -444,7 +507,7 @@ export function HuntsWidget() {
                       </span>
                       {!h.active && (
                         <Badge tone="emerald">
-                          <CheckCircle2 className="w-3 h-3" /> done
+                          <CheckCircle2 className="w-3 h-3" /> paused
                         </Badge>
                       )}
                       <span className="ml-auto font-mono text-[9px] text-paper-faint whitespace-nowrap">

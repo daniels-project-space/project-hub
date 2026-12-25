@@ -1,7 +1,7 @@
 /** Explicit browser capabilities. The server independently checks owner auth and
  * Convex continues to validate each function's arguments and permissions. */
 export const HUB_QUERIES = [
-  "alerts:list", "events:list", "expenses:list", "hunts:list", "ideas:latest", "notes:list",
+  "alerts:list", "events:list", "expenses:list", "hunts:getRunRequest", "hunts:list", "ideas:latest", "notes:list",
   "projects:list", "settings:all", "travelCache:getCachedStays", "tripExtras:listFlights",
   "tripExtras:listLegs", "tripExtras:listStays", "tripExtras:listTodos", "trips:getFull", "trips:list",
   "wealth:getAiIncome", "wealth:getHistory", "wealth:getLivePrices", "wealth:getRentalRevenue",
@@ -10,7 +10,7 @@ export const HUB_QUERIES = [
 
 export const HUB_MUTATIONS = [
   "alerts:add", "alerts:remove", "alerts:update", "events:create", "events:remove", "events:update",
-  "expenses:add", "expenses:remove", "expenses:update", "hunts:add", "hunts:remove", "hunts:update",
+  "expenses:add", "expenses:remove", "expenses:update", "hunts:add", "hunts:clearBlocked", "hunts:remove", "hunts:update",
   "notes:add", "notes:remove", "notes:reorder", "notes:update", "settings:set", "tripExtras:addFlight",
   "tripExtras:addLeg", "tripExtras:addTodo", "tripExtras:removeFlight", "tripExtras:removeLeg",
   "tripExtras:removeStay", "tripExtras:removeTodo", "tripExtras:reorderLegs", "tripExtras:reorderTodos",

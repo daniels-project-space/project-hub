@@ -51,3 +51,11 @@ export function useHubMutation<Mutation extends FunctionReference<"mutation">>(r
     return client.call("mutation", name, args as Record<string, Value | undefined>) as Promise<FunctionReturnType<Mutation>>;
   }, [client, name]);
 }
+
+export function useHubAction<Action extends FunctionReference<"action">>(reference: Action) {
+  const client = useContext(Context), name = getFunctionName(reference);
+  return useCallback((args: Omit<FunctionArgs<Action>, "vaultSession" | "vaultToken">): Promise<FunctionReturnType<Action>> => {
+    if (!client) return Promise.reject(new Error("Hub connection is not ready."));
+    return client.call("action", name, args as Record<string, Value | undefined>) as Promise<FunctionReturnType<Action>>;
+  }, [client, name]);
+}
