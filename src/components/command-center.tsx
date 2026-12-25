@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useQuery } from "convex/react";
+import { useHubQuery } from "@/lib/hub-react";
 import { api } from "../../convex/_generated/api";
 import {
   getUpcomingEvents,
@@ -150,7 +151,7 @@ function StatCell({
 
 export function CommandCenter() {
   const wealthData = useQuery(api.wealth.getWealth);
-  const events = useQuery(api.events.list);
+  const { data: events } = useHubQuery(api.events.list);
   const { todos } = useTodos();
   const hunts = useQuery(api.hunts.list);
   const alerts = useQuery(api.alerts.list);

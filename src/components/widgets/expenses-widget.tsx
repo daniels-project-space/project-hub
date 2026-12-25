@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useCallback } from "react";
 import { Receipt, Plus, Trash2, Maximize2, Repeat } from "lucide-react";
-import { useQuery, useMutation } from "convex/react";
+import { useHubQuery, useHubMutation } from "@/lib/hub-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { WidgetSlot } from "../widget-slot";
@@ -41,26 +41,30 @@ const gbp = (n: number) =>
 // ---------------------------------------------------------------------------
 // Quick-add row — name + amount + add (mirrors v1 hub-exp-input-row)
 // ---------------------------------------------------------------------------
-function QuickAdd({ onAdd }: { onAdd: (name: string, amount: number) => void }) {
+function QuickAdd({ onAdd, disabled }: { onAdd: (name: string, amount: number) => Promise<boolean>; disabled: boolean }) {
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false);
 
-  const submit = () => {
+  const submit = async () => {
     const n = name.trim();
     const a = parseFloat(amount);
-    if (!n || !Number.isFinite(a) || a <= 0) return;
-    onAdd(n, a);
-    setName("");
-    setAmount("");
+    if (disabled || inFlight.current || !n || !Number.isFinite(a) || a <= 0) return;
+    inFlight.current = true;
+    setPending(true);
+    try { if (await onAdd(n, a)) { setName(""); setAmount(""); } }
+    finally { inFlight.current = false; setPending(false); }
   };
 
   return (
     <div className="rounded-lg border border-rule-soft/40 bg-ink-2/40 px-2 py-1.5 flex items-center gap-2">
       <input
         type="text"
+        disabled={disabled || pending}
         value={name}
         onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && submit()}
+        onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
         placeholder="Subscription name"
         className="flex-1 min-w-0 bg-transparent outline-none text-sm text-paper placeholder:text-paper-faint"
       />
@@ -68,9 +72,10 @@ function QuickAdd({ onAdd }: { onAdd: (name: string, amount: number) => void }) 
         <span className="font-mono text-[11px] text-paper-faint">£</span>
         <input
           type="number"
+          disabled={disabled || pending}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
+          onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
           placeholder="0.00"
           step="0.01"
           inputMode="decimal"
@@ -79,7 +84,8 @@ function QuickAdd({ onAdd }: { onAdd: (name: string, amount: number) => void }) 
       </div>
       <button
         type="button"
-        onClick={submit}
+        onClick={() => void submit()}
+        disabled={disabled || pending}
         aria-label="Add expense"
         className="shrink-0 rounded bg-rose-soft/15 border border-rose-soft/30 px-2 py-0.5 text-rose-soft hover:bg-rose-soft/25 transition-colors"
       >
@@ -89,14 +95,53 @@ function QuickAdd({ onAdd }: { onAdd: (name: string, amount: number) => void }) 
   );
 }
 
+type ExpenseUpdate = { id: Id<"expenses">; name?: string; amountGBP?: number };
+
+function ExpenseEditable({ value, onSave, placeholder, type, className, inputClassName }: {
+  value: string; onSave: (value: string) => Promise<boolean>; placeholder: string;
+  type?: "text" | "number"; className?: string; inputClassName?: string;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  if (saving) return <span aria-busy="true">{draft}</span>;
+  return <EditableValue value={draft ?? value} type={type} placeholder={placeholder} className={className} inputClassName={inputClassName} onCommit={(next) => {
+    if (inFlight.current) return;
+    inFlight.current = true; setDraft(next); setSaving(true);
+    void onSave(next).then(saved => { if (saved) setDraft(undefined); })
+      .finally(() => { inFlight.current = false; setSaving(false); });
+  }} />;
+}
+
 // ---------------------------------------------------------------------------
 // Main widget
 // ---------------------------------------------------------------------------
 export function ExpensesWidget() {
-  const expenses = useQuery(api.expenses.list) as Expense[] | undefined;
-  const addExpense = useMutation(api.expenses.add);
-  const updateExpense = useMutation(api.expenses.update);
-  const removeExpense = useMutation(api.expenses.remove);
+  const { data: expenseData, error: expensesError } = useHubQuery(api.expenses.list);
+  const expenses = expenseData as Expense[] | undefined;
+  const addExpense = useHubMutation(api.expenses.add);
+  const updateExpense = useHubMutation(api.expenses.update);
+  const removeExpense = useHubMutation(api.expenses.remove);
+  const [operationError, setOperationError] = useState<string>();
+  const active = useRef(new Set<string>());
+  const perform = useCallback(async (key: string, operation: () => Promise<unknown>) => {
+    if (active.current.has(key)) { setOperationError("An expense change is already in progress."); return false; }
+    active.current.add(key); setOperationError(undefined);
+    try { await operation(); return true; }
+    catch { setOperationError("The expense change could not be confirmed. Check your expenses before trying again."); return false; }
+    finally { active.current.delete(key); }
+  }, []);
+  const saveExpense = useCallback((args: ExpenseUpdate) => perform(String(args.id), () => updateExpense(args)), [perform, updateExpense]);
+  const deleteExpense = useCallback((id: Id<"expenses">) => perform(String(id), () => removeExpense({ id })), [perform, removeExpense]);
+  const saveName = useCallback((id: Id<"expenses">, value: string) => {
+    if (!value.trim()) { setOperationError("Enter an expense name."); return Promise.resolve(false); }
+    return saveExpense({ id, name: value.trim() });
+  }, [saveExpense]);
+  const saveAmount = useCallback((id: Id<"expenses">, value: string) => {
+    const amountGBP = parseFloat(value);
+    if (!Number.isFinite(amountGBP) || amountGBP <= 0) { setOperationError("Enter an amount above zero."); return Promise.resolve(false); }
+    return saveExpense({ id, amountGBP });
+  }, [saveExpense]);
 
   // Total monthly outflow (v1 summed all expense rows as the monthly figure).
   const total = useMemo(
@@ -130,8 +175,9 @@ export function ExpensesWidget() {
       }
     >
       <div className="flex flex-col gap-2 p-2">
+        {operationError && <p role="alert" className="text-sm text-rose-soft">{operationError}</p>}
         {/* Headline — monthly outflow (negative, rose) */}
-        <div className="rounded-lg border border-rose-soft/25 bg-rose-soft/[0.06] px-3 py-2.5">
+        {expenses !== undefined && <div className="rounded-lg border border-rose-soft/25 bg-rose-soft/[0.06] px-3 py-2.5">
           <div className="font-mono text-[24px] leading-none font-semibold text-rose-soft tabular-nums">
             <span className="opacity-70">−</span>
             {gbp(total).replace("£", "£")}
@@ -143,13 +189,15 @@ export function ExpensesWidget() {
               {gbp(accrued)} accrued so far
             </span>
           </div>
-        </div>
+        </div>}
 
         {/* Quick-add */}
-        <QuickAdd onAdd={(name, amountGBP) => addExpense({ name, amountGBP })} />
+        <QuickAdd disabled={expenses === undefined} onAdd={(name, amountGBP) => perform("add", () => addExpense({ name, amountGBP }))} />
 
         {/* List */}
-        {expenses === undefined ? (
+        {expensesError ? (
+          <p role="alert" className="text-sm text-paper-faint">{expensesError} <a className="underline" href="/vault">Open vault</a></p>
+        ) : expenses === undefined ? (
           <div className="py-6 flex items-center justify-center">
             <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-faint animate-pulse">
               loading…
@@ -169,21 +217,18 @@ export function ExpensesWidget() {
                 className="group flex items-center gap-2 rounded-lg border border-rule-soft/40 bg-ink-2/60 px-2 py-1.5"
               >
                 <div className="flex-1 min-w-0 text-sm text-paper truncate">
-                  <EditableValue
+                  <ExpenseEditable
                     value={exp.name}
-                    onCommit={(name) => name.trim() && updateExpense({ id: exp._id, name: name.trim() })}
+                    onSave={(name) => saveName(exp._id, name)}
                     placeholder="Name…"
                     className="w-full text-sm"
                   />
                 </div>
                 <div className="shrink-0 font-mono text-[13px] text-rose-soft tabular-nums">
-                  <EditableValue
+                  <ExpenseEditable
                     value={String(exp.amountGBP)}
                     type="number"
-                    onCommit={(v) => {
-                      const a = parseFloat(v);
-                      if (Number.isFinite(a) && a > 0) updateExpense({ id: exp._id, amountGBP: a });
-                    }}
+                    onSave={(value) => saveAmount(exp._id, value)}
                     placeholder="0"
                     className={cn("text-right", "before:content-['£'] before:opacity-60")}
                     inputClassName="w-20 text-right"
@@ -191,7 +236,7 @@ export function ExpensesWidget() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => removeExpense({ id: exp._id })}
+                  onClick={() => void deleteExpense(exp._id)}
                   aria-label="Delete expense"
                   className="shrink-0 opacity-0 group-hover:opacity-100 text-paper-faint hover:text-rose-soft transition-colors"
                 >
@@ -209,8 +254,10 @@ export function ExpensesWidget() {
         expenses={expenses}
         total={total}
         accrued={accrued}
-        updateExpense={updateExpense}
-        removeExpense={removeExpense}
+        saveName={saveName}
+        saveAmount={saveAmount}
+        removeExpense={deleteExpense}
+        error={operationError ?? expensesError}
       />
     </WidgetSlot>
   );
@@ -226,16 +273,20 @@ function ExpandedExpensesSheet({
   expenses,
   total,
   accrued,
-  updateExpense,
+  saveName,
+  saveAmount,
   removeExpense,
+  error,
 }: {
   open: boolean;
   onClose: () => void;
   expenses: Expense[] | undefined;
   total: number;
   accrued: number;
-  updateExpense: (args: { id: Id<"expenses">; name?: string; amountGBP?: number }) => unknown;
-  removeExpense: (args: { id: Id<"expenses"> }) => unknown;
+  saveName: (id: Id<"expenses">, value: string) => Promise<boolean>;
+  saveAmount: (id: Id<"expenses">, value: string) => Promise<boolean>;
+  removeExpense: (id: Id<"expenses">) => Promise<boolean>;
+  error?: string;
 }) {
   const groups = useMemo(() => {
     const byCat = new Map<string, Expense[]>();
@@ -258,11 +309,14 @@ function ExpandedExpensesSheet({
     <Sheet
       open={open}
       onClose={onClose}
-      title={`Expenses · ${expenses?.length ?? 0} total`}
+      title={expenses === undefined ? "Expenses" : `Expenses · ${expenses.length} total`}
       side="center"
       className="max-w-2xl w-[min(94vw,640px)]"
     >
       <div className="space-y-5">
+        {error && <p role="alert" className="text-sm text-rose-soft">{error}</p>}
+        {expenses === undefined && !error && <p className="text-sm text-paper-faint">Loading expenses…</p>}
+        {expenses !== undefined && <>
         {/* header: total + accrued (same figures as the compact card) */}
         <div className="flex items-end justify-between">
           <div>
@@ -301,9 +355,9 @@ function ExpandedExpensesSheet({
                       className="group flex items-center gap-2 rounded-lg border border-rule-soft/40 bg-ink-2/60 px-2 py-1.5"
                     >
                       <div className="flex-1 min-w-0 text-sm text-paper truncate">
-                        <EditableValue
+                        <ExpenseEditable
                           value={exp.name}
-                          onCommit={(name) => name.trim() && updateExpense({ id: exp._id, name: name.trim() })}
+                          onSave={(name) => saveName(exp._id, name)}
                           placeholder="Name…"
                           className="w-full text-sm"
                         />
@@ -317,13 +371,10 @@ function ExpandedExpensesSheet({
                         <Badge tone="default">day {exp.dueDay}</Badge>
                       )}
                       <div className="shrink-0 font-mono text-[13px] text-rose-soft tabular-nums">
-                        <EditableValue
+                        <ExpenseEditable
                           value={String(exp.amountGBP)}
                           type="number"
-                          onCommit={(v) => {
-                            const a = parseFloat(v);
-                            if (Number.isFinite(a) && a > 0) updateExpense({ id: exp._id, amountGBP: a });
-                          }}
+                          onSave={(value) => saveAmount(exp._id, value)}
                           placeholder="0"
                           className={cn("text-right", "before:content-['£'] before:opacity-60")}
                           inputClassName="w-20 text-right"
@@ -331,7 +382,7 @@ function ExpandedExpensesSheet({
                       </div>
                       <button
                         type="button"
-                        onClick={() => removeExpense({ id: exp._id })}
+                        onClick={() => void removeExpense(exp._id)}
                         aria-label="Delete expense"
                         className="shrink-0 opacity-0 group-hover:opacity-100 text-paper-faint hover:text-rose-soft transition-colors"
                       >
@@ -344,6 +395,7 @@ function ExpandedExpensesSheet({
             ))}
           </div>
         )}
+        </>}
       </div>
     </Sheet>
   );

@@ -167,7 +167,7 @@ function SiteSearch() {
   const projects = useQuery(api.projects.list);
   const { data: notes } = useHubQuery(api.notes.list);
   const { todos } = useTodos();
-  const events = useQuery(api.events.list);
+  const { data: events } = useHubQuery(api.events.list);
   const hunts = useQuery(api.hunts.list);
   const alerts = useQuery(api.alerts.list);
 

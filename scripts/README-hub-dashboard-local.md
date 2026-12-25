@@ -9,3 +9,5 @@ unshare -n bash -c 'ip link set lo up; env -i PATH="$PATH" HOME="$HOME" HUB_TEST
 ```
 
 The test checks anonymous access, an HTTP-only synthetic session, live two-tab updates, uncertain setting and widget writes, compact and expanded note drafts, session changes, and reconciliation retry behavior. Its optional `HUB_PROBE_BREAK_RECONCILE=1` fault injection deliberately removes a guard in the temporary copy and should make the test fail. It does not prove provider billing, hosted streaming limits, durable logout revocation, every dashboard widget, or a full production deployment.
+
+Run the same way with `npm run test:hub-calendar-expenses-local` to exercise the real calendar and expenses widgets in two tabs, including locked/loading states, create/edit/delete, uncertain responses and fixture records that commit before their responses are replaced. This second fixture omits unrelated dashboard providers and is not a full-application test.

@@ -1,0 +1,181 @@
+// Isolated browser/Next/Convex test of the calendar and expenses widgets and transport.
+// The temporary app omits unrelated dashboard providers that are not migrated.
+import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { ConvexHttpClient } from 'convex/browser';
+import { anyApi } from 'convex/server';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const fontFixture = process.env.HUB_TEST_FONT_FIXTURE;
+if (!fontFixture || !path.isAbsolute(fontFixture)) throw Error('Set HUB_TEST_FONT_FIXTURE to an absolute local Next font fixture path');
+const backend = process.env.HUB_LOCAL_CONVEX_BACKEND || '/opt/youtube-automation/bin/convex-local-backend';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notes-browser-')), app = path.join(tmp, 'app');
+const instance = 'hub-notes-' + crypto.randomBytes(8).toString('hex');
+const backendSecret = crypto.randomBytes(32).toString('hex'), sessionSecret = crypto.randomBytes(32).toString('hex');
+const expires = Math.floor(Date.now()/1000)+180;
+const payload = Buffer.from(JSON.stringify({ expiresAt: expires*1000 })).toString('base64url');
+const session = payload + '.' + crypto.createHmac('sha256',sessionSecret).update(payload).digest('base64url');
+const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p;}
+function run(cmd,args,env){const r=spawnSync(cmd,args,{cwd:app,env,encoding:'utf8',timeout:90000});if(r.status!==0)throw Error('Local setup failed');return r.stdout.trim();}
+async function until(test,label,n=250){for(let i=0;i<n;i++){try{if(await test())return;}catch(error){if(!/Cannot read properties of (null|undefined)|Execution context was destroyed|Cannot find context/.test(error.message))throw error;}await delay(100);}throw Error('Timed out: '+label);}
+class CDP {
+  constructor(ws){this.ws=ws;this.next=0;this.pending=new Map();this.events=new Map();ws.on('message',raw=>{const message=JSON.parse(raw);if(!message.id){this.events.get(message.method)?.(message.params);return;}const p=this.pending.get(message.id);if(!p)return;this.pending.delete(message.id);if(message.error)p.reject(Error(message.error.message));else p.resolve(message.result);});}
+  on(event,handler){this.events.set(event,handler);}
+  async send(method,params={}){const id=++this.next;const p=new Promise((resolve,reject)=>this.pending.set(id,{resolve,reject}));this.ws.send(JSON.stringify({id,method,params}));return p;}
+  async eval(expression){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('Browser evaluation failed: '+(r.exceptionDetails.exception?.description||r.exceptionDetails.text).slice(0,200)+'; expression: '+expression.slice(0,180));return r.result.value;}
+  close(){this.ws.close();}
+}
+async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`,{method:'PUT'});const d=await r.json();const ws=new WebSocket(d.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.once('open',resolve);ws.once('error',reject);});const c=new CDP(ws);await c.send('Page.enable');await c.send('Network.enable');return c;}
+(async()=>{
+  let server,next,chrome,first,second;
+  try{
+    fs.mkdirSync(app);
+    for(const entry of ['src','convex','public','package.json','tsconfig.json','next.config.ts','postcss.config.mjs']){
+      const source=path.join(root,entry);if(fs.existsSync(source))fs.cpSync(source,path.join(app,entry),{recursive:true});
+    }
+    if(process.env.HUB_PROBE_BREAK_RECONCILE==='1'){
+      const file=path.join(app,'src/components/dashboard-grid.tsx'),source=fs.readFileSync(file,'utf8');
+      const guard='if (!widgets || reconcileInFlight.current || reconcileUncertain.current) return;';
+      if(source.split(guard).length!==2)throw Error('Reconcile fault-injection target changed');
+      fs.writeFileSync(file,source.replace(guard,'if (!widgets) return;'));
+    }
+    fs.rmSync(path.join(app,'convex/crons.ts'),{force:true});
+    fs.symlinkSync(path.join(root,'node_modules'),path.join(app,'node_modules'));
+    fs.writeFileSync(path.join(app,'src/app/providers.tsx'),`"use client"; import {HubTransportProvider} from "@/lib/hub-react"; export function Providers({children}:{children:React.ReactNode}){return <HubTransportProvider>{children}</HubTransportProvider>}`);
+    fs.writeFileSync(path.join(app,'src/app/page.tsx'),`"use client"; import {CalendarWidget} from "@/components/widgets/calendar-widget"; import {ExpensesWidget} from "@/components/widgets/expenses-widget"; import {notifyHubSessionChange} from "@/lib/hub-session-events"; export default function Page(){return <main><button id="fixture-logout" onClick={async()=>{await fetch('/api/vault/session',{method:'DELETE'});notifyHubSessionChange(false)}}>Fixture logout</button><CalendarWidget/><ExpensesWidget/></main>}`);
+    const p=await port(),site=await port(),web=await port(),debug=await port(),url=`http://127.0.0.1:${p}`,origin=`http://127.0.0.1:${web}`;
+    server=spawn(backend,['--interface','127.0.0.1','--port',String(p),'--site-proxy-port',String(site),'--instance-name',instance,'--instance-secret',backendSecret,'--disable-beacon',path.join(tmp,'db.sqlite')],{cwd:app,stdio:'ignore'});
+    await until(async()=>{try{return(await fetch(url+'/version')).ok}catch{return false}},'local backend');
+    const key=run(backend,['keygen','admin-key','--instance-name',instance,'--instance-secret',backendSecret],process.env);
+    const env={PATH:process.env.PATH,HOME:tmp,CONVEX_SELF_HOSTED_URL:url,CONVEX_SELF_HOSTED_ADMIN_KEY:key,CI:'1'};
+    const convex=path.join(root,'node_modules/.bin/convex');
+    run(convex,['dev','--once','--typecheck','disable','--codegen','disable'],env);
+    run(convex,['env','set','PROJECT_HUB_VAULT_SESSION_SECRET',sessionSecret],env);
+    const client=new ConvexHttpClient(url);
+    const nextEnv={PATH:process.env.PATH,HOME:tmp,NODE_ENV:'development',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_CONVEX_URL:url,PROJECT_HUB_VAULT_SESSION_SECRET:sessionSecret,NEXT_FONT_GOOGLE_MOCKED_RESPONSES:fontFixture};
+    next=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--webpack','--hostname','127.0.0.1','--port',String(web)],{cwd:app,env:nextEnv,stdio:'ignore',detached:true});
+    await until(async()=>{if(next.exitCode!==null)throw Error('Next exited');try{return(await fetch(origin+'/api/vault/session')).ok}catch{return false}},'local Next',900);
+    chrome=spawn(process.env.HUB_TEST_CHROME || '/usr/bin/google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-proxy-server',`--remote-debugging-port=${debug}`,`--user-data-dir=${tmp}/chrome`,'about:blank'],{stdio:'ignore',detached:true});
+    await until(async()=>{try{return(await fetch(`http://127.0.0.1:${debug}/json/version`)).ok}catch{return false}},'Chrome');
+    first=await tab(debug);await first.send('Page.navigate',{url:origin+'/'});
+    await until(()=>first.eval(`(document.body?.innerText.match(/Vault sign-in required/g)||[]).length>=2`),'anonymous calendar and expenses',500);
+    assert.equal(await first.eval(`document.body.innerText.includes('£0.00')`),false);
+    assert.equal(await first.eval(`document.querySelector('input[placeholder="Subscription name"]').disabled`),true);
+    await first.send('Network.setCookie',{name:'project-hub-vault-session',value:session,domain:'127.0.0.1',path:'/api/vault',httpOnly:true,expires});
+    await first.send('Page.reload');
+    await until(()=>first.eval(`document.body.innerText.includes('No expenses yet')&&[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Add event')`),'signed-in first tab',500);
+    second=await tab(debug);await second.send('Page.navigate',{url:origin+'/'});
+    await until(()=>second.eval(`document.body.innerText.includes('No expenses yet')`),'signed-in second tab',500);
+    console.log('Fixture authenticated in both tabs.');
+    let intercepted=false,count=0;
+    first.on('Fetch.requestPaused',async event=>{await first.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:502,responseHeaders:[{name:'content-type',value:'application/json'}],body:Buffer.from(JSON.stringify({error:'The operation could not be confirmed. Check its current state before trying again.'})).toString('base64')});intercepted=true;count++;});
+    const intercept=async stage=>{intercepted=false;count=0;await first.send('Fetch.enable',{patterns:[{urlPattern:'*/api/vault/hub/call',requestStage:stage}]});};
+    const endIntercept=async label=>{await until(()=>intercepted,label);await first.send('Fetch.disable');};
+    const setInput=async(selector,value)=>first.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    const typeActive=async value=>{await first.send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});await first.send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,nativeVirtualKeyCode:65,modifiers:2});await first.send('Input.insertText',{text:value});};
+    await setInput('input[placeholder="Subscription name"]','Synthetic subscription');await setInput('input[placeholder="0.00"]','12.50');
+    await intercept('Request');await first.eval(`document.querySelector('button[aria-label="Add expense"]').click()`);await endIntercept('uncertain expense add');
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Subscription name"]').value==='Synthetic subscription'&&document.querySelector('input[placeholder="0.00"]').value==='12.50'&&document.body.innerText.includes('expense change could not be confirmed')`),'expense draft preserved');
+    assert.equal((await client.query(anyApi.expenses.list,{vaultSession:session})).length,0);
+    await first.eval(`document.querySelector('button[aria-label="Add expense"]').click()`);
+    await until(async()=>await first.eval(`document.body.innerText.includes('Synthetic subscription')`)&&await second.eval(`document.body.innerText.includes('Synthetic subscription')`),'expense create in both tabs',300);
+    console.log('Expense creation and uncertain draft verified.');
+    await setInput('input[placeholder="Subscription name"]','Synthetic software');await setInput('input[placeholder="0.00"]','7.25');
+    await intercept('Response');await first.eval(`document.querySelector('button[aria-label="Add expense"]').click()`);await endIntercept('lost expense response after commit');
+    await until(async()=>await first.eval(`document.querySelector('input[placeholder="Subscription name"]').value==='Synthetic software'&&document.body.innerText.includes('expense change could not be confirmed')`)&&await second.eval(`document.body.innerText.includes('Synthetic software')`),'committed expense and uncertain draft',300);
+    assert.equal(count,1);assert.equal((await client.query(anyApi.expenses.list,{vaultSession:session})).filter(x=>x.name==='Synthetic software').length,1);
+    await setInput('input[placeholder="Subscription name"]','');await setInput('input[placeholder="0.00"]','');
+    await first.eval(`(()=>{const li=[...document.querySelectorAll('li')].find(x=>x.innerText.includes('Synthetic subscription'));[...li.querySelectorAll('button')].find(x=>x.textContent.trim()==='Synthetic subscription').click()})()`);
+    await until(()=>first.eval(`!!document.querySelector('li input[type="text"]')`),'compact expense edit input');
+    await until(()=>first.eval(`document.activeElement===document.querySelector('li input[type="text"]')`),'compact expense edit focused');
+    await typeActive('Expense draft');
+    await intercept('Request');await first.eval(`document.querySelector('li input[type="text"]').blur()`);await endIntercept('uncertain compact edit');
+    await until(async()=>await first.eval(`document.body.innerText.includes('Expense draft')&&document.body.innerText.includes('expense change could not be confirmed')`)&&await second.eval(`document.body.innerText.includes('Synthetic subscription')`),'compact expense edit retained');
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Expense draft').click()`);
+    await until(()=>first.eval(`!!document.querySelector('li input[type="text"]')`),'retained compact input');
+    await until(()=>first.eval(`document.activeElement===document.querySelector('li input[type="text"]')`),'retained compact input focused');
+    await typeActive('Updated subscription');
+    await first.eval(`document.querySelector('li input[type="text"]').blur()`);
+    await until(async()=>await first.eval(`document.body.innerText.includes('Updated subscription')`)&&await second.eval(`document.body.innerText.includes('Updated subscription')`),'compact edit reaches both tabs',300);
+    await first.eval(`document.querySelector('button[aria-label="Expand expenses"]').click()`);
+    await until(()=>first.eval(`!!document.querySelector('[role="dialog"]')`),'expanded expenses');
+    await first.eval(`(()=>{const li=[...document.querySelector('[role="dialog"]').querySelectorAll('li')].find(x=>x.innerText.includes('Updated subscription'));[...li.querySelectorAll('button')].find(x=>x.textContent.trim()==='12.5').click()})()`);
+    await until(()=>first.eval(`!!document.querySelector('[role="dialog"] li input[type="number"]')`),'expanded amount input');
+    await until(()=>first.eval(`document.activeElement===document.querySelector('[role="dialog"] li input[type="number"]')`),'expanded amount focused');
+    await typeActive('15.25');
+    await intercept('Request');await first.eval(`document.querySelector('[role="dialog"] li input[type="number"]').blur()`);await endIntercept('uncertain expanded edit');
+    await until(()=>first.eval(`document.querySelector('[role="dialog"]').innerText.includes('15.25')&&document.querySelector('[role="dialog"]').innerText.includes('expense change could not be confirmed')`),'expanded expense edit retained');
+    await first.eval(`[...document.querySelector('[role="dialog"]').querySelectorAll('button')].find(x=>x.textContent.trim()==='15.25').click()`);
+    await until(()=>first.eval(`!!document.querySelector('[role="dialog"] li input[type="number"]')`),'retained expanded input');
+    await until(()=>first.eval(`document.activeElement===document.querySelector('[role="dialog"] li input[type="number"]')`),'retained expanded input focused');
+    await typeActive('15.26');
+    await first.eval(`document.querySelector('[role="dialog"] li input[type="number"]').blur()`);
+    await until(()=>second.eval(`[...document.querySelectorAll('li')].some(x=>x.innerText.includes('Updated subscription')&&x.innerText.includes('15.26'))`),'expanded edit reaches second tab',300);
+    console.log('Expense edits verified in both views.');
+    await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);
+    await intercept('Request');
+    await first.eval(`([...document.querySelectorAll('li')].find(x=>x.innerText.includes('Updated subscription'))).querySelector('button[aria-label="Delete expense"]').click()`);
+    await endIntercept('uncertain compact expense delete');
+    await until(async()=>await first.eval(`document.body.innerText.includes('expense change could not be confirmed')&&document.body.innerText.includes('Updated subscription')`)&&await second.eval(`document.body.innerText.includes('Updated subscription')`),'compact delete uncertainty shown');
+    await first.eval(`([...document.querySelectorAll('li')].find(x=>x.innerText.includes('Updated subscription'))).querySelector('button[aria-label="Delete expense"]').click()`);
+    await until(()=>second.eval(`!document.body.innerText.includes('Updated subscription')`),'compact expense delete reaches second tab',300);
+    await first.eval(`document.querySelector('button[aria-label="Expand expenses"]').click()`);
+    await until(()=>first.eval(`!![...document.querySelector('[role="dialog"]').querySelectorAll('li')].find(x=>x.innerText.includes('Synthetic software'))`),'expanded delete item');
+    await intercept('Request');
+    await first.eval(`([...document.querySelector('[role="dialog"]').querySelectorAll('li')].find(x=>x.innerText.includes('Synthetic software'))).querySelector('button[aria-label="Delete expense"]').click()`);
+    await endIntercept('uncertain expanded expense delete');
+    await until(async()=>await first.eval(`document.querySelector('[role="dialog"]').innerText.includes('expense change could not be confirmed')&&document.querySelector('[role="dialog"]').innerText.includes('Synthetic software')`)&&await second.eval(`document.body.innerText.includes('Synthetic software')`),'expanded delete uncertainty shown');
+    await first.eval(`([...document.querySelector('[role="dialog"]').querySelectorAll('li')].find(x=>x.innerText.includes('Synthetic software'))).querySelector('button[aria-label="Delete expense"]').click()`);
+    await until(()=>second.eval(`!document.body.innerText.includes('Synthetic software')`),'expanded expense delete reaches second tab',300);
+    await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);
+    console.log('Expense deletes verified in both views.');
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Add event').click()`);
+    await until(()=>first.eval(`!!document.querySelector('input[placeholder="Event title"]')`),'event form');
+    await setInput('input[placeholder="Event title"]','Synthetic meeting');
+    await first.eval(`(()=>{const d=new Date(Date.now()+86400000),p=n=>String(n).padStart(2,'0'),v=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T12:00',e=document.querySelector('input[type="datetime-local"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await intercept('Request');await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);await endIntercept('uncertain event create');
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]').value==='Synthetic meeting'&&document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'event draft preserved');
+    assert.equal((await client.query(anyApi.events.list,{vaultSession:session})).length,0);
+    await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);
+    await until(()=>second.eval(`document.body.innerText.includes('Synthetic meeting')`),'event create reaches second tab',300);
+    console.log('Calendar creation and uncertain draft verified.');
+    await until(()=>first.eval(`document.querySelector('[role="dialog"]')?.innerText.includes('Add event')`),'month view after save');
+    await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Add event').click()`);
+    await until(()=>first.eval(`!!document.querySelector('input[placeholder="Event title"]')`),'second event form');
+    await setInput('input[placeholder="Event title"]','Synthetic delayed event');
+    await first.eval(`(()=>{const d=new Date(Date.now()+86400000),p=n=>String(n).padStart(2,'0'),v=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T14:00',e=document.querySelector('input[type="datetime-local"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await intercept('Response');await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);await endIntercept('lost event response after commit');
+    await until(async()=>await first.eval(`document.querySelector('input[placeholder="Event title"]').value==='Synthetic delayed event'&&document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`)&&await second.eval(`document.body.innerText.includes('Synthetic delayed event')`),'committed event and uncertain form',300);
+    assert.equal(count,1);assert.equal((await client.query(anyApi.events.list,{vaultSession:session})).filter(x=>x.title==='Synthetic delayed event').length,1);
+    await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Synthetic meeting')).click()`);
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]')?.value==='Synthetic meeting'`),'event edit form');
+    await setInput('input[placeholder="Event title"]','Updated meeting');
+    await intercept('Request');await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);await endIntercept('uncertain event edit');
+    await until(()=>first.eval(`document.querySelector('input[placeholder="Event title"]').value==='Updated meeting'&&document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'event edit retained');
+    await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Save').click()`);
+    await until(()=>second.eval(`document.body.innerText.includes('Updated meeting')`),'event edit reaches second tab',300);
+    await first.eval(`document.querySelector('[role="dialog"] button[aria-label="close"]').click()`);
+    await first.eval(`[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Updated meeting')).click()`);
+    await until(()=>first.eval(`!![...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Delete')`),'event delete control');
+    await intercept('Request');await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Delete').click()`);await endIntercept('uncertain event delete');
+    await until(()=>first.eval(`document.querySelector('[role="dialog"]').innerText.includes('calendar change could not be confirmed')`),'event delete uncertainty shown');
+    await first.eval(`[...document.querySelectorAll('[role="dialog"] button')].find(x=>x.textContent.trim()==='Delete').click()`);
+    await until(()=>second.eval(`!document.body.innerText.includes('Updated meeting')`),'event delete reaches second tab',300);
+    await first.eval(`document.getElementById('fixture-logout').click()`);
+    await until(async()=>await first.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=2`)&&await second.eval(`(document.body.innerText.match(/Vault sign-in required/g)||[]).length>=2`),'both tabs lock');
+    console.log('PASS isolated Chrome + actual calendar and expenses widgets, Next routes and disposable Convex: locked state, create/edit/delete, uncertain drafts and committed-response-loss behavior, two-tab updates and sign-out. Synthetic records only.');
+  }finally{
+    first?.close();second?.close();
+    for(const proc of [chrome,next])if(proc&&proc.exitCode===null){try{process.kill(-proc.pid,'SIGTERM')}catch{}await Promise.race([new Promise(r=>proc.once('exit',r)),delay(3000)]);}
+    if(server&&server.exitCode===null){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}
+    fs.rmSync(tmp,{recursive:true,force:true});
+  }
+})().catch(error=>{console.error(error.message);process.exitCode=1;});

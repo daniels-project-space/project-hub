@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { useQuery, useMutation } from "convex/react";
+import { useState, useCallback, useRef } from "react";
+import { useHubQuery, useHubMutation } from "@/lib/hub-react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
@@ -12,14 +12,11 @@ import {
   Pencil,
   Trash2,
   MapPin,
-  FileText,
-  X,
 } from "lucide-react";
 import { WidgetSlot } from "../widget-slot";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Sheet } from "@/components/ui/sheet";
 import { Toggle } from "@/components/ui/toggle";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -195,6 +192,7 @@ function EventFormPanel({
   onCancel,
   onDelete,
   saving,
+  error,
 }: {
   form: EventForm;
   setForm: (f: EventForm) => void;
@@ -202,12 +200,14 @@ function EventFormPanel({
   onCancel: () => void;
   onDelete?: () => void;
   saving: boolean;
+  error?: string;
 }) {
   const set = <K extends keyof EventForm>(k: K, v: EventForm[K]) =>
     setForm({ ...form, [k]: v });
 
   return (
-    <div className="flex flex-col gap-4 p-5">
+    <fieldset disabled={saving} aria-busy={saving} className="flex flex-col gap-4 p-5">
+      {error && <p role="alert" className="text-sm text-rose-soft">{error}</p>}
       {/* Title */}
       <div className="flex flex-col gap-1.5">
         <label className="font-mono text-[10px] uppercase tracking-[0.18em] text-paper-faint">
@@ -362,6 +362,7 @@ function EventFormPanel({
             <button
               type="button"
               onClick={onDelete}
+              disabled={saving}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-soft/40 bg-rose-soft/10 text-rose-soft text-[12px] font-mono hover:bg-rose-soft/20 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -373,6 +374,7 @@ function EventFormPanel({
           <button
             type="button"
             onClick={onCancel}
+            disabled={saving}
             className="px-3 py-1.5 rounded-lg border border-rule-soft/50 bg-ink-3/40 text-paper-faint text-[12px] font-mono hover:text-paper transition-colors"
           >
             Cancel
@@ -391,7 +393,7 @@ function EventFormPanel({
           </button>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -567,29 +569,36 @@ type SheetMode =
   | { kind: "edit"; event: CalendarEvent };
 
 export function CalendarWidget() {
-  const events = useQuery(api.events.list);
-  const createEvent = useMutation(api.events.create);
-  const updateEvent = useMutation(api.events.update);
-  const removeEvent = useMutation(api.events.remove);
+  const { data: events, error: eventsError } = useHubQuery(api.events.list);
+  const createEvent = useHubMutation(api.events.create);
+  const updateEvent = useHubMutation(api.events.update);
+  const removeEvent = useHubMutation(api.events.remove);
 
   const [sheet, setSheet] = useState<SheetMode>({ kind: "closed" });
   const [form, setForm] = useState<EventForm>(blankForm());
   const [saving, setSaving] = useState(false);
+  const [operationError, setOperationError] = useState<string>();
+  const savingRef = useRef(false);
 
   const openAdd = useCallback((prefillDay?: number) => {
     setForm(blankForm(prefillDay));
+    setOperationError(undefined);
     setSheet({ kind: "add", prefillDay });
   }, []);
 
   const openEdit = useCallback((ev: CalendarEvent) => {
     setForm(formFromEvent(ev));
+    setOperationError(undefined);
     setSheet({ kind: "edit", event: ev });
   }, []);
 
-  const closeSheet = useCallback(() => setSheet({ kind: "closed" }), []);
+  const closeSheet = useCallback(() => { if (!savingRef.current) setSheet({ kind: "closed" }); }, []);
 
   const handleSave = useCallback(async () => {
-    if (!form.title.trim() || !form.startInput) return;
+    if (!form.title.trim() || !form.startInput || savingRef.current) return;
+    if (eventsError) { setOperationError(eventsError); return; }
+    savingRef.current = true;
+    setOperationError(undefined);
     setSaving(true);
     try {
       const startMs = form.allDay
@@ -623,21 +632,30 @@ export function CalendarWidget() {
       }
       // Return to month view if we came from it, else close
       setSheet({ kind: "month" });
+    } catch {
+      setOperationError("The calendar change could not be confirmed. Check the calendar before trying again.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [form, sheet, createEvent, updateEvent]);
+  }, [form, sheet, createEvent, updateEvent, eventsError]);
 
   const handleDelete = useCallback(async () => {
-    if (sheet.kind !== "edit") return;
+    if (sheet.kind !== "edit" || savingRef.current) return;
+    if (eventsError) { setOperationError(eventsError); return; }
+    savingRef.current = true;
+    setOperationError(undefined);
     setSaving(true);
     try {
       await removeEvent({ id: sheet.event._id });
       setSheet({ kind: "month" });
+    } catch {
+      setOperationError("The calendar change could not be confirmed. Check the calendar before trying again.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [sheet, removeEvent]);
+  }, [sheet, removeEvent, eventsError]);
 
   // ── Upcoming agenda (compact widget body) ──
   const now = Date.now();
@@ -674,6 +692,7 @@ export function CalendarWidget() {
           <button
             type="button"
             onClick={() => setSheet({ kind: "month" })}
+            disabled={Boolean(eventsError) || isLoading}
             className="p-1.5 rounded-lg border border-rule-soft/50 bg-ink-3/40 text-paper-faint hover:text-paper transition-colors"
             aria-label="Open calendar"
           >
@@ -682,7 +701,9 @@ export function CalendarWidget() {
         }
       >
         <div className="p-3">
-          {isLoading ? (
+          {eventsError ? (
+            <p role="alert" className="text-sm text-paper-faint">{eventsError} <a className="underline" href="/vault">Open vault</a></p>
+          ) : isLoading ? (
             // Loading skeleton
             <div className="flex flex-col gap-2">
               {[1, 2, 3].map((i) => (
@@ -757,7 +778,8 @@ export function CalendarWidget() {
         title={sheetTitle}
         side="right"
       >
-        {sheet.kind === "month" && (
+        {sheet.kind === "month" && eventsError && <p role="alert" className="p-5 text-sm text-rose-soft">{eventsError}</p>}
+        {sheet.kind === "month" && !eventsError && (
           <div className="flex flex-col min-h-0">
             {/* Sheet header action: Add */}
             <div className="px-5 pt-4 flex justify-end">
@@ -786,6 +808,7 @@ export function CalendarWidget() {
             onCancel={() => setSheet({ kind: "month" })}
             onDelete={sheet.kind === "edit" ? handleDelete : undefined}
             saving={saving}
+            error={operationError ?? eventsError}
           />
         )}
       </Sheet>
