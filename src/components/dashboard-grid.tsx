@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useHubMutation, useHubQuery } from "@/lib/hub-react";
 import {
   DndContext,
   closestCenter,
@@ -78,12 +78,17 @@ function sizeOf(row: { type: string; w?: number; h?: number }) {
 }
 
 export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
-  const widgets = useQuery(api.widgets.list) as WidgetRow[] | undefined;
-  const reorder = useMutation(api.widgets.reorder);
-  const setEnabled = useMutation(api.widgets.setEnabled);
-  const setSize = useMutation(api.widgets.setSize);
-  const upsert = useMutation(api.widgets.upsert);
-  const reconcile = useMutation(api.widgets.reconcile);
+  const { data: widgetData, error: widgetsError } = useHubQuery(api.widgets.list);
+  const widgets = widgetData as WidgetRow[] | undefined;
+  const reorder = useHubMutation(api.widgets.reorder);
+  const setEnabled = useHubMutation(api.widgets.setEnabled);
+  const setSize = useHubMutation(api.widgets.setSize);
+  const upsert = useHubMutation(api.widgets.upsert);
+  const reconcile = useHubMutation(api.widgets.reconcile);
+  const [layoutError, setLayoutError] = useState<string>();
+  const reportFailure = useCallback(() => setLayoutError("The layout change could not be confirmed. Check the saved layout before trying again."), []);
+  const reconcileInFlight = useRef(false);
+  const reconcileUncertain = useRef(false);
 
   // Local order mirror so drag feels instant; resynced when server data changes.
   const [order, setOrder] = useState<Id<"widgets">[]>([]);
@@ -121,12 +126,15 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
   // otherwise never render. Here we detect those and persist them as VISIBLE
   // rows so a newly-registered widget can never silently disappear. Idempotent.
   useEffect(() => {
-    if (!widgets) return;
+    if (!widgets || reconcileInFlight.current || reconcileUncertain.current) return;
     const present = new Set(widgets.map((w) => w.type));
     const missing = WIDGET_TYPES.filter((t) => !present.has(t));
     if (missing.length === 0) return;
-    void reconcile({ types: WIDGET_TYPES });
-  }, [widgets, reconcile]);
+    reconcileInFlight.current = true;
+    void reconcile({ types: WIDGET_TYPES })
+      .catch(() => { reconcileUncertain.current = true; reportFailure(); })
+      .finally(() => { reconcileInFlight.current = false; });
+  }, [widgets, reconcile, reportFailure]);
 
   // Jarvis can reveal a hidden widget from the host page. A local visibility
   // bridge makes the tile appear in the same render frame; Convex then makes
@@ -156,6 +164,7 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
             await upsert({ type, position, enabled: true, config: {} });
           }
         } catch {
+          reportFailure();
           setHostVisible((current) => {
             const next = new Set(current);
             next.delete(type);
@@ -185,7 +194,7 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
     };
     window.addEventListener("jarvis:host-action", onHostAction);
     return () => window.removeEventListener("jarvis:host-action", onHostAction);
-  }, [setEnabled, upsert, widgets]);
+  }, [setEnabled, upsert, widgets, reportFailure]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -200,7 +209,9 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
     return (
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="md:col-span-4 rounded-xl border border-rule-soft/50 bg-paper/[0.02] px-5 py-10 text-center">
-          {loadingTimedOut ? (
+          {widgetsError ? (
+            <p role="alert" className="text-sm text-paper-faint">{widgetsError} <a className="underline" href="/vault">Open vault</a></p>
+          ) : loadingTimedOut ? (
             <>
               <p className="font-display text-xl text-paper">Dashboard data is taking longer than expected.</p>
               <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-paper-faint">
@@ -268,7 +279,9 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
     if (oldIndex < 0 || newIndex < 0) return;
     const next = arrayMove(order, oldIndex, newIndex);
     setOrder(next);
-    void reorder({ ids: next });
+    // The response can be lost after a commit. Keep the visible order marked
+    // uncertain rather than restoring a possibly stale captured snapshot.
+    void reorder({ ids: next }).catch(reportFailure);
   };
 
   const onResize = (row: WidgetRow, dw: number, dh: number) => {
@@ -276,27 +289,30 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
     const w = clampW(cur.w + dw);
     const h = clampH(cur.h + dh);
     if (w === cur.w && h === cur.h) return;
-    void setSize({ id: row._id, w, h });
+    void setSize({ id: row._id, w, h }).catch(reportFailure);
   };
 
   // Re-add a widget from the picker: flip a disabled row back on, else create.
   const addWidget = async (type: string) => {
-    const existing = widgets.find((w) => w.type === type);
-    if (existing) {
-      // A disabled/hidden row exists → just flip it back on (the unhide path).
-      await setEnabled({ id: existing._id, enabled: true });
-    } else {
-      // No row at all → create one. Sizing falls back to DEFAULT_SIZE in the
-      // grid until the user resizes (upsert has no w/h args), so no migration.
-      const nextPos =
-        widgets.reduce((m, w) => Math.max(m, w.position), -1) + 1;
-      await upsert({ type, position: nextPos, enabled: true, config: {} });
-    }
-    setPickerOpen(false);
+    try {
+      const existing = widgets.find((w) => w.type === type);
+      if (existing) {
+        // A disabled/hidden row exists → just flip it back on (the unhide path).
+        await setEnabled({ id: existing._id, enabled: true });
+      } else {
+        // No row at all → create one. Sizing falls back to DEFAULT_SIZE in the
+        // grid until the user resizes (upsert has no w/h args), so no migration.
+        const nextPos =
+          widgets.reduce((m, w) => Math.max(m, w.position), -1) + 1;
+        await upsert({ type, position: nextPos, enabled: true, config: {} });
+      }
+      setPickerOpen(false);
+    } catch { reportFailure(); }
   };
 
   return (
     <>
+      {layoutError && <p role="alert" className="mb-3 text-sm text-rose-soft">{layoutError}</p>}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -321,7 +337,7 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
                     next.delete(w.type);
                     return next;
                   });
-                  void setEnabled({ id: w._id, enabled: false });
+                  void setEnabled({ id: w._id, enabled: false }).catch(reportFailure);
                 }}
                 onResize={(dw, dh) => onResize(w, dw, dh)}
               />
@@ -371,6 +387,7 @@ export function DashboardGrid({ editMode = false }: { editMode?: boolean }) {
         onClose={() => setPickerOpen(false)}
         types={addable}
         onAdd={addWidget}
+        error={layoutError}
       />
     </>
   );
@@ -515,15 +532,18 @@ function AddWidgetPicker({
   onClose,
   types,
   onAdd,
+  error,
 }: {
   open: boolean;
   onClose: () => void;
   types: string[];
   onAdd: (type: string) => void;
+  error?: string;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title="Add widget" side="center">
       <div className="p-4">
+        {error && <p role="alert" className="mb-3 text-sm text-rose-soft">{error}</p>}
         {types.length === 0 ? (
           <EmptyState
             title="All widgets shown"

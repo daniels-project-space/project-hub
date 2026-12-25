@@ -1,6 +1,7 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useState } from "react";
+import { useHubMutation, useHubQuery } from "@/lib/hub-react";
 import { Sheet } from "@/components/ui/sheet";
 import {
   useSettings,
@@ -9,17 +10,10 @@ import {
 import { WIDGET_TYPES } from "@/components/widget-renderer";
 import { WIDGET_META } from "@/components/widget-meta";
 import { api } from "../../convex/_generated/api";
-import type { Id } from "../../convex/_generated/dataModel";
 
 // Settings drawer. Every control reads from useSettings() and writes via set(),
 // which persists to BOTH Convex and localStorage. The accent control recolors
 // the app live (SettingsProvider writes --color-brass on change).
-type SettingsWidgetRow = {
-  _id: Id<"widgets">;
-  type: string;
-  enabled: boolean;
-};
-
 export function SettingsPanel({
   open,
   onClose,
@@ -29,7 +23,8 @@ export function SettingsPanel({
   onClose: () => void;
   onOpenLayoutEditor?: () => void;
 }) {
-  const { get, set } = useSettings();
+  const { get, set, syncError } = useSettings();
+  const [widgetError, setWidgetError] = useState<string>();
 
   const tempUnit = get<"C" | "F">("tempUnit", "C");
   const blurAmounts = get<boolean>("blurAmountsDefault", false);
@@ -39,13 +34,16 @@ export function SettingsPanel({
   // Widget visibility — reads/writes the SAME `widgets` table dashboard-grid.tsx
   // drives. Only the enabled toggle lives here; drag/resize/add stay in
   // dashboard-grid.tsx's edit mode, reached via "Customize layout…" below.
-  const widgets = useQuery(api.widgets.list) as SettingsWidgetRow[] | undefined;
-  const setWidgetEnabled = useMutation(api.widgets.setEnabled);
+  const { data: widgets, error: widgetsError } = useHubQuery(api.widgets.list);
+  const setWidgetEnabled = useHubMutation(api.widgets.setEnabled);
   const widgetByType = new Map((widgets ?? []).map((w) => [w.type, w]));
 
   return (
     <Sheet open={open} onClose={onClose} title="Settings" side="right">
       <div className="flex flex-col gap-6">
+        {syncError && <p role="alert" className="text-sm text-rose-soft">{syncError}</p>}
+        {widgetsError && <p role="alert" className="text-sm text-rose-soft">{widgetsError}</p>}
+        {widgetError && <p role="alert" className="text-sm text-rose-soft">{widgetError}</p>}
         {/* 1 — Temperature units */}
         <Row
           label="Temperature units"
@@ -133,7 +131,8 @@ export function SettingsPanel({
                     checked={row ? row.enabled : true}
                     onChange={(v) => {
                       if (!row) return;
-                      void setWidgetEnabled({ id: row._id, enabled: v });
+                      setWidgetError(undefined);
+                      void setWidgetEnabled({ id: row._id, enabled: v }).catch(() => setWidgetError("The widget change could not be confirmed. Check the layout before trying again."));
                     }}
                     ariaLabel={`Show ${label} widget`}
                   />

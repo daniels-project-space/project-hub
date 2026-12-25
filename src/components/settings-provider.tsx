@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useHubMutation, useHubQuery } from "@/lib/hub-react";
 import { api } from "../../convex/_generated/api";
 
 // ── SETTINGS CONTRACT (Pass 1) ───────────────────────────────────────────────
@@ -86,13 +86,15 @@ type SettingsContextValue = {
   values: SettingsValues;
   get: <T>(key: string, fallback: T) => T;
   set: (key: string, value: unknown) => void;
+  syncError?: string;
 };
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const remote = useQuery(api.settings.all);
-  const setRemote = useMutation(api.settings.set);
+  const { data: remote, error: accessError } = useHubQuery(api.settings.all);
+  const setRemote = useHubMutation(api.settings.set);
+  const [writeError, setWriteError] = useState<string>();
 
   // The server and the browser's first render must use the same snapshot.
   // Reading localStorage (or applying a fast Convex response) during the first
@@ -107,9 +109,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setClientState({ ready: true, local: readLocal() });
   }, []);
 
-  // Merge order: defaults < remote (Convex truth) < local optimistic.
-  // Once remote resolves it becomes authoritative, but the user's just-made
-  // optimistic local writes still win until the round-trip lands.
+  // Preserve the existing merge order: defaults < remote < local. The local
+  // cache can outlive a write and override a newer remote value, so conflicting
+  // device settings need an explicit reconciliation design before release.
   const values = useMemo<SettingsValues>(
     () =>
       clientReady
@@ -141,7 +143,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         return { ready: true, local: next };
       });
       // 2) persist to Convex (fire-and-forget; errors are non-fatal for UI)
-      void setRemote({ key, value });
+      void setRemote({ key, value }).catch(() => {
+        setWriteError("A settings change could not be confirmed online. Your choice remains visible here; check the saved value before trying again.");
+      });
     },
     [setRemote, remote],
   );
@@ -155,12 +159,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   );
 
   const ctx = useMemo<SettingsContextValue>(
-    () => ({ values, get, set }),
-    [values, get, set],
+    () => ({ values, get, set, syncError: writeError ?? accessError }),
+    [values, get, set, writeError, accessError],
   );
 
   return (
-    <SettingsContext.Provider value={ctx}>{children}</SettingsContext.Provider>
+    <SettingsContext.Provider value={ctx}>
+      {children}
+      {writeError && <div role="alert" className="fixed bottom-4 right-4 z-[100] max-w-sm rounded-lg border border-rose-soft/50 bg-ink-2 p-3 text-sm text-paper shadow-xl">
+        <p>{writeError}</p>
+        <button type="button" className="mt-2 underline" onClick={() => setWriteError(undefined)}>Dismiss</button>
+      </div>}
+    </SettingsContext.Provider>
   );
 }
 

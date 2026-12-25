@@ -1,0 +1,11 @@
+# Local Hub dashboard browser regression
+
+This optional test starts disposable local Convex, Next and Chrome processes with synthetic sessions and records. It exercises the real settings provider, settings panel, dashboard grid, notes widget and Hub transport in two browser tabs. The test substitutes a two-widget registry and omits unrelated dashboard providers; it is not a full-application or production test.
+
+Run inside a network namespace with only loopback enabled. Provide an absolute `HUB_TEST_FONT_FIXTURE` path for Next's offline Google-font fixture. `HUB_LOCAL_CONVEX_BACKEND` and `HUB_TEST_CHROME` may be set to local executable paths; the defaults are `/opt/youtube-automation/bin/convex-local-backend` and `/usr/bin/google-chrome`.
+
+```sh
+unshare -n bash -c 'ip link set lo up; env -i PATH="$PATH" HOME="$HOME" HUB_TEST_FONT_FIXTURE=/absolute/path/to/font-fixture.cjs npm run test:hub-dashboard-local'
+```
+
+The test checks anonymous access, an HTTP-only synthetic session, live two-tab updates, uncertain setting and widget writes, compact and expanded note drafts, session changes, and reconciliation retry behavior. Its optional `HUB_PROBE_BREAK_RECONCILE=1` fault injection deliberately removes a guard in the temporary copy and should make the test fail. It does not prove provider billing, hosted streaming limits, durable logout revocation, every dashboard widget, or a full production deployment.

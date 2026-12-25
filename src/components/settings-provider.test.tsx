@@ -10,9 +10,9 @@ const convexState = vi.hoisted(() => ({
   setRemote: vi.fn(),
 }));
 
-vi.mock("convex/react", () => ({
-  useQuery: () => convexState.remote,
-  useMutation: () => convexState.setRemote,
+vi.mock("@/lib/hub-react", () => ({
+  useHubQuery: () => ({ data: convexState.remote }),
+  useHubMutation: () => convexState.setRemote,
 }));
 
 import { SettingsProvider, useSettings } from "./settings-provider";
@@ -25,11 +25,12 @@ actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
 
 function SettingsProbe() {
-  const { get } = useSettings();
+  const { get, set } = useSettings();
   return (
-    <output>
-      {get("nwCurrency", "GBP")}|{get<string[]>("hiddenApps", []).join(",")}
-    </output>
+    <>
+      <output>{get("nwCurrency", "GBP")}|{get<string[]>("hiddenApps", []).join(",")}</output>
+      <button onClick={() => set("nwCurrency", "USD")}>Change</button>
+    </>
   );
 }
 
@@ -61,7 +62,7 @@ describe("SettingsProvider hydration", () => {
     const serverHtml = renderToString(tree());
     const serverTemplate = document.createElement("template");
     serverTemplate.innerHTML = serverHtml;
-    expect(serverTemplate.content.textContent).toBe("GBP|");
+    expect(serverTemplate.content.querySelector("output")?.textContent).toBe("GBP|");
 
     // Simulate data becoming available between the server render and hydration.
     convexState.remote = { hiddenApps: ["project-hub"] };
@@ -87,5 +88,19 @@ describe("SettingsProvider hydration", () => {
     expect(container.querySelector("output")?.textContent).toBe(
       "USD|remote-work-hub",
     );
+  });
+
+  it("retains the local choice and surfaces an uncertain save without retrying", async () => {
+    convexState.remote = { nwCurrency: "GBP" };
+    convexState.setRemote.mockRejectedValueOnce(new Error("synthetic response lost"));
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(tree());
+    document.body.append(container);
+    await act(async () => { root = hydrateRoot(container, tree()); await Promise.resolve(); });
+    await act(async () => { container.querySelector("button")!.click(); await Promise.resolve(); });
+    expect(container.querySelector("output")?.textContent).toBe("USD|");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("could not be confirmed online");
+    expect(JSON.parse(window.localStorage.getItem("hub-settings") ?? "{}").nwCurrency).toBe("USD");
+    expect(convexState.setRemote).toHaveBeenCalledTimes(1);
   });
 });
