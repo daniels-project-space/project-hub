@@ -3,7 +3,7 @@
 export const HUB_QUERIES = [
   "alerts:list", "events:list", "expenses:list", "hunts:getRunRequest", "hunts:list", "ideas:latest", "notes:list",
   "projects:list", "settings:all", "travelCache:getCachedStays", "tripExtras:getTodosState", "tripExtras:listFlights",
-  "tripExtras:listLegs", "tripExtras:listStays", "tripExtras:listTodos", "trips:getActiveSelection", "trips:getBudget", "trips:getFull", "trips:getPlaceEnrichmentState", "trips:list", "trips:listNewPlannerDrafts",
+  "tripExtras:listLegs", "tripExtras:listStays", "tripExtras:listTodos", "trips:getActiveSelection", "trips:getBudget", "trips:getFull", "trips:getPlaceEnrichmentState", "trips:getPlannerReview", "trips:list", "trips:listNewPlannerDrafts", "trips:listPlannerDrafts",
   "wealth:getAiIncome", "wealth:getHistory", "wealth:getLivePrices", "wealth:getRentalRevenue",
   "wealth:getSavingsCheckin", "wealth:getWealth", "widgets:list",
 ] as const;
@@ -15,7 +15,7 @@ export const HUB_MUTATIONS = [
   "tripExtras:addLeg", "tripExtras:addTodo", "tripExtras:removeFlight", "tripExtras:removeLeg",
   "tripExtras:removeStay", "tripExtras:removeTodo", "tripExtras:reorderLegs", "tripExtras:reorderTodos",
   "tripExtras:saveStay", "tripExtras:setStayLocked", "tripExtras:toggleTodo", "tripExtras:updateLeg",
-  "trips:addItem", "trips:clearPreparedPlaceEnrichment", "trips:create", "trips:recoverNewPlannerDraft", "trips:removeItem", "trips:reorderItems", "trips:saveToCalendar",
+  "trips:addItem", "trips:applyReviewedPlannerDraft", "trips:clearPreparedPlaceEnrichment", "trips:create", "trips:recoverNewPlannerDraft", "trips:removeItem", "trips:reorderItems", "trips:saveToCalendar",
   "trips:setActive", "trips:setItemStatus", "trips:update", "wealth:checkinSavings", "wealth:removeAsset",
   "wealth:setCashValue", "wealth:setManualAssetValue", "wealth:upsertAsset", "widgets:reconcile",
   "widgets:reorder", "widgets:setEnabled", "widgets:setSize", "widgets:upsert",

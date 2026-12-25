@@ -357,6 +357,7 @@ export default defineSchema({
     kind: v.union(v.literal("existing"), v.literal("new")),
     tripId: v.optional(v.id("trips")),
     baseSnapshot: v.optional(v.string()),
+    reviewedSnapshot: v.optional(v.string()),
     baseSelectionRevision: v.optional(v.number()),
     state: v.union(v.literal("pending"), v.literal("ready"), v.literal("applied"), v.literal("conflict")),
     days: v.optional(v.any()),

@@ -882,6 +882,45 @@ export const recoverNewPlannerDraft = mutation({
   },
 });
 
+/** Review reads the proposal and its exact current target in one snapshot. */
+export const getPlannerReview = query({
+  args: { ...hubCredentials, draftId: v.id("plannerDrafts") },
+  handler: async (ctx, { draftId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const draft = await ctx.db.get(draftId);
+    if (!draft || draft.kind !== "existing" || !draft.tripId || !draft.days) return null;
+    const current = await readTripFull(ctx, draft.tripId);
+    const version = await itineraryVersion(ctx, draft.tripId);
+    if (!current || !version) return null;
+    return { draftId, tripId: draft.tripId, operationId: draft.operationId, state: draft.state, proposedDays: draft.days, current, itineraryVersion: version };
+  },
+});
+
+/** Explicitly apply a proposal against the exact itinerary the owner reviewed. */
+export const applyReviewedPlannerDraft = mutation({
+  args: { ...hubCredentials, draftId: v.id("plannerDrafts"), expectedItineraryVersion: v.string() },
+  handler: async (ctx, { draftId, expectedItineraryVersion, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireHubTravelAction(ctx, { vaultToken, vaultSession });
+    const draft = await ctx.db.get(draftId);
+    if (!draft || draft.kind !== "existing" || !draft.tripId) throw new Error("Existing-trip draft not found");
+    if (draft.state === "applied") {
+      if (!await ctx.db.get(draft.tripId)) throw new Error("The trip is no longer available");
+      return { tripId: draft.tripId };
+    }
+    if ((draft.state !== "ready" && draft.state !== "conflict") || !draft.days) throw new Error("Planner result is not ready to review");
+    if (!/^[a-f0-9]{64}$/.test(expectedItineraryVersion) || await itineraryVersion(ctx, draft.tripId) !== expectedItineraryVersion) {
+      throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    }
+    const reviewedSnapshot = await plannerSnapshot(ctx, draft.tripId);
+    if (!reviewedSnapshot) throw new ConvexError({ code: "HUB_REVISION_CONFLICT" });
+    await writeItinerary(ctx, draft.tripId, draft.days as PlannedDays);
+    await ctx.db.patch(draftId, { state: "applied", reviewedSnapshot });
+    await ctx.scheduler.runAfter(0, internal.travelActions.enrichTripPlacesInternal, { tripId: draft.tripId });
+    return { tripId: draft.tripId };
+  },
+});
+
 export const listPlannerDrafts = query({
   args: { ...hubCredentials, tripId: v.id("trips") },
   handler: async (ctx, { tripId, vaultToken, vaultSession }) => {

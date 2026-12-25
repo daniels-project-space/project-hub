@@ -12,6 +12,7 @@ vi.mock("@/components/travel/trip-panel", () => ({ TripPanel: () => <div>Fixture
 vi.mock("@/components/travel/budget-control", () => ({ BudgetControl: () => <div>Fixture budget</div> }));
 vi.mock("@/components/travel/place-enrichment-status", () => ({ PlaceEnrichmentStatus: () => null }));
 vi.mock("@/components/travel/planner-recovery", () => ({ PlannerRecovery: () => null }));
+vi.mock("@/components/travel/existing-planner-recovery", () => ({ ExistingPlannerRecovery: () => null }));
 vi.mock("@/components/travel/calendar-export-control", () => ({ CalendarExportControl: () => null }));
 vi.mock("@/components/travel/guarded-itinerary-timeline", () => ({ GuardedItineraryTimeline: () => null }));
 vi.mock("@/components/travel/trip-map", () => ({ TripMap: () => null }));

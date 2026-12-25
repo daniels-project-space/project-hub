@@ -51,6 +51,7 @@ import { TripPanel } from "@/components/travel/trip-panel";
 import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
 import { PlaceEnrichmentStatus } from "@/components/travel/place-enrichment-status";
 import { PlannerRecovery } from "@/components/travel/planner-recovery";
+import { ExistingPlannerRecovery } from "@/components/travel/existing-planner-recovery";
 import { Badge } from "@/components/ui/badge";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -716,6 +717,7 @@ export function TravelWidget() {
     >
       <div className="p-4 space-y-3">
         <PlannerRecovery onOpen={onPlanned} />
+        {selectedId && <ExistingPlannerRecovery key={selectedId} tripId={selectedId} />}
         {selectedId && <PlaceEnrichmentStatus key={selectedId} tripId={selectedId} />}
         {/* Header: selector + mode switch + save */}
         <div className="flex flex-wrap items-center justify-between gap-2">

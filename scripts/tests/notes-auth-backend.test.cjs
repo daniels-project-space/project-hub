@@ -47,6 +47,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
         const jobs = await ctx.db.system.query('_scheduled_functions').collect();
         return jobs.filter(job => JSON.stringify(job.args).includes(tripId)).map(job => job.name);
       }});
+      export const snapshot = query({ args: { draftId: v.id('plannerDrafts') }, handler: async (ctx, { draftId }) => (await ctx.db.get(draftId))?.reviewedSnapshot });
       export const make = action({ args: { tripId: v.id('trips') }, handler: async (ctx, { tripId }) => {
         const { draftId } = await ctx.runMutation(internal.trips.beginPlannerDraft, { tripId, operationId: crypto.randomUUID(), requestFingerprint: 'f'.repeat(64) });
         await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Generated' }] }] });
@@ -321,6 +322,24 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.deepEqual((await client.query(anyApi.trips.getFull, { tripId:a.tripId, vaultSession })).items.map(item=>item.title), ['Generated']);
       assert.deepEqual(await client.query(anyApi.plannerFixture.jobs, { tripId:a.tripId }), ['travelActions.js:enrichTripPlacesInternal']);
       await client.mutation(anyApi.trips.remove, { tripId:a.tripId, vaultSession });
+    }
+    for (let i = 0; i < 5; i++) {
+      const raceTrip = await client.mutation(anyApi.trips.create, { title: `Review race ${i}`, vaultSession });
+      const dayId = await client.mutation(anyApi.trips.addDay, { tripId:raceTrip, dayIndex:0, vaultSession });
+      const itemId = await client.mutation(anyApi.trips.addItem, { tripId:raceTrip, dayId, title:'Original', kind:'place', vaultSession });
+      const draftA = await client.action(anyApi.plannerFixture.make, { tripId:raceTrip });
+      const draftB = await client.action(anyApi.plannerFixture.make, { tripId:raceTrip });
+      const review = await client.query(anyApi.trips.getPlannerReview, { draftId:draftA, vaultSession });
+      await client.mutation(anyApi.trips.updateItem, { itemId, patch:{title:'Owner edit'}, vaultSession });
+      await assert.rejects(client.mutation(anyApi.trips.applyReviewedPlannerDraft,{draftId:draftA,expectedItineraryVersion:review.itineraryVersion,vaultSession}));
+      const version=(await client.query(anyApi.trips.getPlannerReview,{draftId:draftA,vaultSession})).itineraryVersion;
+      const results=await Promise.allSettled([draftA,draftB].map(draftId=>client.mutation(anyApi.trips.applyReviewedPlannerDraft,{draftId,expectedItineraryVersion:version,vaultSession})));
+      assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+      const winner=[draftA,draftB][results.findIndex(result=>result.status==='fulfilled')];
+      assert.equal(JSON.parse(await client.query(anyApi.plannerFixture.snapshot,{draftId:winner})).items[0].title,'Owner edit');
+      assert.deepEqual((await client.query(anyApi.trips.getFull,{tripId:raceTrip,vaultSession})).items.map(item=>item.title),['Generated']);
+      assert.deepEqual(await client.query(anyApi.plannerFixture.jobs,{tripId:raceTrip}),['travelActions.js:enrichTripPlacesInternal']);
+      await client.mutation(anyApi.trips.remove,{tripId:raceTrip,vaultSession});
     }
     for (let i = 0; i < 10; i++) {
       const raceTrip = await client.mutation(anyApi.trips.create, { title: `Race ${i}`, vaultSession });
