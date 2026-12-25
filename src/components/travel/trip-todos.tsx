@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHubMutation, useHubQuery } from "@/lib/hub-react";
 import { HubConflictError } from "@/lib/hub-realtime-client";
 import { HUB_SESSION_EVENT, HUB_SESSION_STORAGE_KEY } from "@/lib/hub-session-events";
+import { emptyTodoJournal, readTodoJournal, writeTodoJournal, type TodoJournal, type TodoOperation as Operation } from "@/lib/trip-todo-journal";
 import {
   DndContext,
   PointerSensor,
@@ -104,12 +105,6 @@ function SortableTodo({
   );
 }
 
-type Operation =
-  | { kind: "add"; tripId: Id<"trips">; operationId: string; expectedRevision: number; text: string }
-  | { kind: "toggle"; tripId: Id<"trips">; operationId: string; expectedRevision: number; todoId: Id<"tripTodos"> }
-  | { kind: "remove"; tripId: Id<"trips">; operationId: string; expectedRevision: number; todoId: Id<"tripTodos"> }
-  | { kind: "reorder"; tripId: Id<"trips">; operationId: string; expectedRevision: number; orderedIds: Id<"tripTodos">[] };
-
 export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
   const { data: snapshot, error } = useHubQuery(api.tripExtras.getTodosState, { tripId });
   const addTodo = useHubMutation(api.tripExtras.addTodo);
@@ -122,6 +117,9 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
   const [message, setMessage] = useState<"uncertain" | "conflict" | null>(null);
   const [minimumRevision, setMinimumRevision] = useState(0);
   const [locked, setLocked] = useState(false);
+  const [journalReady, setJournalReady] = useState(false);
+  const [storageIssue, setStorageIssue] = useState<"read" | "write" | null>(null);
+  const journalRef = useRef<TodoJournal>(emptyTodoJournal());
   const inFlight = useRef(false);
   const pendingRef = useRef<Operation | null>(null);
   const mounted = useRef(false);
@@ -131,6 +129,15 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
 
   useEffect(() => {
     mounted.current = true;
+    try {
+      const saved = readTodoJournal(window.sessionStorage, tripId);
+      journalRef.current = saved; pendingRef.current = saved.pending;
+      // Restore the external write-ahead record before enabling any controls.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setText(saved.draft); setPending(saved.pending); setMinimumRevision(saved.minimumRevision);
+      setMessage(saved.pending ? "uncertain" : null); setStorageIssue(null);
+    } catch { setStorageIssue("read"); }
+    setJournalReady(true);
     function changeSession(authenticated: boolean | undefined) {
       if (authenticated === false) {
         generation.current++; lockedRef.current = true; setLocked(true);
@@ -152,17 +159,39 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
       window.removeEventListener(HUB_SESSION_EVENT, local);
       window.removeEventListener("storage", storage);
     };
-  }, []);
+  }, [tripId]);
 
   const list = snapshot?.todos ?? [];
   const remaining = list.filter((t) => !t.done).length;
   const waitingForSnapshot = !!snapshot && snapshot.revision < minimumRevision;
-  const disabled = locked || !!error || !snapshot || waitingForSnapshot || busy || !!pending;
+  const disabled = locked || !!error || !journalReady || !!storageIssue || !snapshot || waitingForSnapshot || busy || !!pending;
+
+  function saveJournal(next: TodoJournal): boolean {
+    journalRef.current = next;
+    try { writeTodoJournal(window.sessionStorage, tripId, next); setStorageIssue(null); return true; }
+    catch { setStorageIssue("write"); return false; }
+  }
+  function changeText(value: string) {
+    setText(value);
+    if (storageIssue !== "read") saveJournal({ ...journalRef.current, draft: value });
+  }
+  function retryStorage() {
+    if (storageIssue === "read") {
+      try {
+        const saved = readTodoJournal(window.sessionStorage, tripId);
+        journalRef.current = saved; pendingRef.current = saved.pending;
+        setText(saved.draft); setPending(saved.pending); setMinimumRevision(saved.minimumRevision);
+        setMessage(saved.pending ? "uncertain" : null); setStorageIssue(null);
+      } catch { setStorageIssue("read"); }
+    } else saveJournal(journalRef.current);
+  }
 
   async function send(operation: Operation) {
     if (inFlight.current || lockedRef.current || !mounted.current) return;
+    pendingRef.current = operation; setPending(operation);
+    if (!saveJournal({ ...journalRef.current, pending: operation })) { setMessage("uncertain"); return; }
     const currentGeneration = generation.current;
-    inFlight.current = true; pendingRef.current = operation; setPending(operation); setBusy(true); setMessage(null);
+    inFlight.current = true; setBusy(true); setMessage(null);
     try {
       const base = { tripId: operation.tripId, operationId: operation.operationId, expectedRevision: operation.expectedRevision };
       if (operation.kind === "add") await addTodo({ ...base, text: operation.text });
@@ -170,13 +199,17 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
       else if (operation.kind === "remove") await removeTodo({ ...base, todoId: operation.todoId });
       else await reorderTodos({ ...base, orderedIds: operation.orderedIds });
       if (!mounted.current || generation.current !== currentGeneration) return;
-      setMinimumRevision(operation.expectedRevision + 1);
-      if (operation.kind === "add") setText(current => current.trim() === operation.text ? "" : current);
+      const draft = operation.kind === "add" && journalRef.current.draft.trim() === operation.text ? "" : journalRef.current.draft;
+      const next = { ...journalRef.current, draft, pending: null, minimumRevision: operation.expectedRevision + 1 };
+      if (!saveJournal(next)) { journalRef.current = { ...next, pending: operation }; setMessage("uncertain"); return; }
+      setMinimumRevision(next.minimumRevision); setText(draft);
       pendingRef.current = null; setPending(null);
     } catch (failure) {
       if (!mounted.current || generation.current !== currentGeneration) return;
       if (failure instanceof HubConflictError) {
-        setMinimumRevision(operation.expectedRevision + 1);
+        const next = { ...journalRef.current, pending: null, minimumRevision: operation.expectedRevision + 1 };
+        if (!saveJournal(next)) { journalRef.current = { ...next, pending: operation }; setMessage("uncertain"); return; }
+        setMinimumRevision(next.minimumRevision);
         pendingRef.current = null; setPending(null); setMessage("conflict");
       } else setMessage("uncertain");
     } finally {
@@ -217,8 +250,9 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
         <Plus className="h-3.5 w-3.5 shrink-0 text-brass/80" />
         <input
           type="text"
+          disabled={!journalReady || storageIssue === "read"}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => changeText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && add()}
           placeholder="add a to-do…"
           className="flex-1 min-w-0 bg-transparent outline-none text-[12px] text-paper placeholder:text-paper-faint"
@@ -233,7 +267,9 @@ export function TripTodos({ tripId }: { tripId: Id<"trips"> }) {
         </button>
       </div>
 
-      {message === "uncertain" && pending && <p role="alert" className="text-[11px] text-amber">The last checklist change could not be confirmed. <button type="button" className="underline disabled:opacity-50" disabled={busy} onClick={() => void send(pending)}>Retry the same change</button></p>}
+      <p className="text-[10px] text-paper-faint">Drafts and unconfirmed changes are stored in this browser tab, including after sign-out.</p>
+      {storageIssue && <p role="alert" className="text-[11px] text-amber">Checklist recovery storage is unavailable or invalid. Changes are paused. <button type="button" className="underline" onClick={retryStorage}>Retry storage</button></p>}
+      {message === "uncertain" && pending && <p role="alert" className="text-[11px] text-amber">The last checklist change could not be confirmed. <button type="button" className="underline disabled:opacity-50" disabled={busy || !!storageIssue} onClick={() => void send(pending)}>Retry the same change</button></p>}
       {message === "conflict" && <p role="alert" className="text-[11px] text-amber">The checklist changed elsewhere. Review the current list before trying again.</p>}
       {waitingForSnapshot && <p role="status" className="text-[11px] text-paper-faint">Updating checklist…</p>}
 

@@ -435,6 +435,11 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await until(()=>first.eval(`document.querySelector('#fixture-checklist')?.innerText.includes('could not be confirmed')`),'checklist uncertain response',300);
     assert.equal((await client.query(anyApi.tripExtras.getTodosState,{tripId:browserChecklistTrip,vaultSession:session})).todos.length,1);
     await setInput(checkInput,'Later checklist draft');
+    const journalKey='project-hub:trip-todos:v1:'+browserChecklistTrip;
+    const savedOperation=await first.eval(`JSON.parse(sessionStorage.getItem(${JSON.stringify(journalKey)})).pending.operationId`);
+    await first.send('Page.reload');
+    await until(()=>first.eval(`document.querySelector('#fixture-checklist input')?.value==='Later checklist draft'&&document.querySelector('#fixture-checklist')?.innerText.includes('could not be confirmed')`),'checklist recovery after reload',500);
+    assert.equal(await first.eval(`JSON.parse(sessionStorage.getItem(${JSON.stringify(journalKey)})).pending.operationId`),savedOperation);
     await first.eval(`[...document.querySelectorAll('#fixture-checklist button')].find(x=>x.textContent.includes('Retry the same change')).click()`);
     await until(()=>second.eval(`document.querySelector('#fixture-checklist')?.innerText.includes('Synthetic checklist task')`),'checklist item reaches second tab',300);
     await until(()=>first.eval(`!document.querySelector('#fixture-checklist button:last-child').disabled`),'checklist snapshot refreshed',300);
@@ -448,7 +453,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     const checklist=await client.query(anyApi.tripExtras.getTodosState,{tripId:browserChecklistTrip,vaultSession:session});
     assert.equal(checklist.revision,3);assert.equal(checklist.todos.length,0);
     await client.mutation(anyApi.trips.remove,{tripId:browserChecklistTrip,vaultSession:session});
-    console.log('Actual trip checklist recovered a committed response loss and synced toggle/delete in two tabs.');
+    console.log('Actual trip checklist recovered a committed response loss after reload and synced toggle/delete in two tabs.');
     await setInput('input[placeholder="Search..."]','Synthetic protected');
     await until(()=>first.eval(`document.body.innerText.includes('Synthetic protected project')&&document.body.innerText.includes('Synthetic protected todo')`),'private search results',300);
     await first.eval(`document.querySelector('input[placeholder="Search..."]').blur()`);

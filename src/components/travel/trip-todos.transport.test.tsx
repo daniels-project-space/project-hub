@@ -21,8 +21,8 @@ async function mount() { const node = document.createElement("div"); document.bo
 async function refresh() { await act(async () => { root!.render(<TripTodos tripId={tripId} />); }); }
 function change(input: HTMLInputElement, value: string) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); }
 function button(node: HTMLElement, label: string) { const result = [...node.querySelectorAll("button")].find(b => b.textContent?.includes(label)); if (!result) throw Error(`Missing button ${label}`); return result; }
-beforeEach(() => { state.snapshot = { revision: 0, todos: [] }; });
-afterEach(() => { if (root) act(() => root?.unmount()); root = undefined; vi.clearAllMocks(); document.body.innerHTML = ""; });
+beforeEach(() => { window.sessionStorage.clear(); state.snapshot = { revision: 0, todos: [] }; });
+afterEach(() => { if (root) act(() => root?.unmount()); root = undefined; vi.restoreAllMocks(); vi.clearAllMocks(); window.sessionStorage.clear(); document.body.innerHTML = ""; });
 it("preserves later typing and waits for the confirmed snapshot before a new add", async () => {
   let finish!: () => void;
   state.add.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; })).mockResolvedValue(todoId);
@@ -77,4 +77,53 @@ it("sends toggle and delete with the observed revision and separate operation id
   await act(async () => { node.querySelector<HTMLButtonElement>('[aria-label="delete todo"]')!.click(); await Promise.resolve(); });
   expect(state.remove.mock.calls[0][0]).toMatchObject({ tripId, todoId, expectedRevision: 5 });
   expect(state.remove.mock.calls[0][0].operationId).not.toBe(toggle.operationId);
+});
+
+it("restores an uncertain operation and later draft after a remount", async () => {
+  state.add.mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(todoId);
+  let node = await mount(), input = node.querySelector("input")!;
+  await act(async () => { change(input, "Committed task"); });
+  await act(async () => { button(node, "Add").click(); await Promise.resolve(); });
+  const original = state.add.mock.calls[0][0];
+  await act(async () => { change(input, "Later draft"); root!.unmount(); root = undefined; });
+  node = await mount(); input = node.querySelector("input")!;
+  expect(input.value).toBe("Later draft"); expect(node.textContent).toContain("could not be confirmed");
+  await act(async () => { button(node, "Retry the same change").click(); await Promise.resolve(); });
+  expect(state.add.mock.calls[1][0]).toEqual(original); expect(input.value).toBe("Later draft");
+});
+it("blocks a mutation when the write-ahead record cannot be stored", async () => {
+  state.add.mockResolvedValue(todoId);
+  const node = await mount(), input = node.querySelector("input")!;
+  await act(async () => { change(input, "Task"); });
+  const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  await act(async () => { button(node, "Add").click(); await Promise.resolve(); });
+  expect(state.add).not.toHaveBeenCalled(); expect(node.textContent).toContain("recovery storage is unavailable");
+  fail.mockRestore();
+  await act(async () => { button(node, "Retry storage").click(); });
+  await act(async () => { button(node, "Retry the same change").click(); await Promise.resolve(); });
+  expect(state.add).toHaveBeenCalledTimes(1);
+});
+it("does not overwrite a corrupt saved record", async () => {
+  window.sessionStorage.setItem("project-hub:trip-todos:v1:" + tripId, "not-json");
+  const node = await mount();
+  expect(node.textContent).toContain("recovery storage is unavailable");
+  expect(node.querySelector("input")!.disabled).toBe(true);
+  await act(async () => { button(node, "Retry storage").click(); });
+  expect(window.sessionStorage.getItem("project-hub:trip-todos:v1:" + tripId)).toBe("not-json");
+});
+it("retains an operation if clearing its receipt fails after the server confirms it", async () => {
+  let finish!: () => void;
+  state.add.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; })).mockResolvedValue(todoId);
+  const node = await mount(), input = node.querySelector("input")!;
+  await act(async () => { change(input, "Committed task"); });
+  await act(async () => { button(node, "Add").click(); });
+  const original = state.add.mock.calls[0][0];
+  const fail = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  await act(async () => { finish(); await Promise.resolve(); });
+  expect(node.textContent).toContain("recovery storage is unavailable");
+  expect(node.textContent).toContain("could not be confirmed");
+  fail.mockRestore();
+  await act(async () => { button(node, "Retry storage").click(); });
+  await act(async () => { button(node, "Retry the same change").click(); await Promise.resolve(); });
+  expect(state.add.mock.calls[1][0]).toEqual(original);
 });
