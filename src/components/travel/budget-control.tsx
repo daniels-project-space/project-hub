@@ -55,6 +55,8 @@ export function BudgetStatus({ editor }: { editor: ReturnType<typeof useTripBudg
   if (editor.locked || editor.error === "Vault sign-in required.") return <p role="status" className="text-[11px] text-paper-faint">Vault sign-in required.</p>;
   if (editor.error) return <p role="alert" className="text-[11px] text-amber">Budget could not be loaded.</p>;
   if (editor.snapshot === null) return <p role="status" className="text-[11px] text-paper-faint">Trip unavailable.</p>;
+  if (editor.storageProblem === "changed") return <p role="alert" className="text-[11px] text-amber">Another budget control changed the saved recovery record. Your current draft stays here until you choose. <button type="button" className="underline" disabled={editor.busy} onClick={editor.restoreSaved}>Replace this draft with the saved one</button></p>;
+  if (editor.storageProblem) return <p role="alert" className="text-[11px] text-amber">Budget recovery storage is unavailable or invalid. Changes are paused. <button type="button" className="underline" disabled={editor.busy} onClick={editor.retryStorage}>Retry storage</button></p>;
   if (editor.notice === "uncertain") return <p role="alert" className="text-[11px] text-amber">Budget change could not be confirmed. <button type="button" className="underline" disabled={editor.busy} onClick={editor.retry}>Retry the same change</button></p>;
   if (editor.notice === "conflict") return <p role="alert" className="text-[11px] text-amber">Budget changed elsewhere. Latest: {gbp(editor.snapshot?.budgetGbp ?? 0)}. <button type="button" className="underline" onClick={editor.useLatest}>Use latest</button>{" · "}<button type="button" className="underline disabled:opacity-50" disabled={!editor.snapshot || !editor.draft || editor.snapshot.revision <= editor.draft.revision} onClick={editor.applyDraft}>Apply my draft</button></p>;
   if (editor.waiting) return <p role="status" className="text-[11px] text-paper-faint">Updating budget…</p>;
@@ -167,6 +169,7 @@ export function BudgetControl({
         </div>
       )}
       <BudgetStatus editor={editor} />
+      {(editor.draft || editor.pending) && !editor.storageProblem && <p className="text-[10px] text-paper-faint">Unsaved budget changes are stored in this browser tab, including after sign-out.</p>}
       {over && (
         <p className="text-[10px] text-rose-400">
           Over budget by {gbp(total - shown)}

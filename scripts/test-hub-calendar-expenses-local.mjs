@@ -421,6 +421,11 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await budgetDrag('400'); await intercept('Response'); await budgetRelease(); await endIntercept('lost budget response injected');
     await until(()=>first.eval(`document.querySelector('#fixture-budget').innerText.includes('could not be confirmed')`),'budget response loss shown',300);
     assert.equal((await client.query(anyApi.trips.getBudget,{tripId:browserBudgetTrip,vaultSession:session})).budgetGbp,400);
+    const budgetJournalKey='project-hub:trip-budget:v1:'+browserBudgetTrip;
+    const savedBudgetRequest=await first.eval(`JSON.parse(sessionStorage.getItem(${JSON.stringify(budgetJournalKey)})).pending`);
+    await first.send('Page.reload');
+    await until(()=>first.eval(`document.querySelector('#fixture-budget input[aria-label="budget amount"]')?.value==='400'&&document.querySelector('#fixture-budget').innerText.includes('could not be confirmed')`),'budget recovery after reload',500);
+    assert.deepEqual(await first.eval(`JSON.parse(sessionStorage.getItem(${JSON.stringify(budgetJournalKey)})).pending`),savedBudgetRequest);
     await first.eval(`[...document.querySelectorAll('#fixture-budget button')].find(b=>b.textContent.includes('Retry the same change')).click()`);
     await until(()=>first.eval(`!!document.querySelector('#fixture-budget input[aria-label="budget amount"]:not(:disabled)')`),'budget replay confirmed',300);
     const savedBudget=await client.query(anyApi.trips.getBudget,{tripId:browserBudgetTrip,vaultSession:session});
@@ -434,7 +439,7 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     await first.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:sliderX(800),y:sliderY+40,button:'left',buttons:1});
     await first.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:sliderX(800),y:sliderY+40,button:'left',buttons:0,clickCount:1});
     await until(async()=>{const v=await client.query(anyApi.trips.getBudget,{tripId:browserBudgetTrip,vaultSession:session});return v.revision===4&&v.budgetGbp!==400},'budget mouse release outside slider',300);
-    console.log('Actual budget control preserved a stale drag and recovered a committed response loss in two tabs.');
+    console.log('Actual budget control preserved a stale drag and recovered a committed response loss after reload in two tabs.');
     const lostHunt=await client.mutation(anyApi.hunts.add,{query:'Synthetic lost hunt response',vaultSession:session});
     await until(()=>first.eval(`document.body.innerText.includes('Synthetic lost hunt response')`),'lost-response hunt visible',300);
     await intercept('Response');

@@ -2104,6 +2104,7 @@ export function TripsOverview({
               {perNightBudget && <span className="font-mono text-[10px] text-paper-faint">≤{gbp(perNightBudget)}/nt</span>}
             </div>
             <BudgetStatus editor={budgetEditor} />
+            {(budgetEditor.draft || budgetEditor.pending) && !budgetEditor.locked && !budgetEditor.storageProblem && <p className="text-[10px] text-paper-faint">Unsaved budget changes are stored in this browser tab, including after sign-out.</p>}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
