@@ -155,6 +155,8 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     await client.mutation(anyApi.wealth.removeMarginPosition,{id:margin,vaultSession});
     await client.mutation(anyApi.wealth.removeAsset,{id:asset,expectedRevision:0,vaultSession});
     const trip = await client.mutation(anyApi.trips.create,{title:'Fixture',vaultSession});
+    const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
+    assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);
     const dataToken = crypto.randomBytes(32).toString('hex');
     const travelToken = crypto.randomBytes(32).toString('hex');
     const combinedToken = crypto.randomBytes(32).toString('hex');
@@ -217,7 +219,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     const legId = await client.mutation(anyApi.tripExtras.addLeg,{tripId:trip,city:'Fixture',vaultSession});
     const flightId = await client.mutation(anyApi.tripExtras.addFlight,{tripId:trip,segments:[],vaultSession});
     const stayId = await client.mutation(anyApi.tripExtras.saveStay,{tripId:trip,name:'Fixture',vaultSession});
-    for (const [fn,args] of [[anyApi.trips.list,{}],[anyApi.trips.getFull,{tripId:trip}],[anyApi.tripExtras.listTodos,{tripId:trip}],[anyApi.tripExtras.getTodosState,{tripId:trip}],[anyApi.tripExtras.listLegs,{tripId:trip}],[anyApi.tripExtras.listFlights,{tripId:trip}],[anyApi.tripExtras.listStays,{tripId:trip}],[anyApi.travelCache.getCachedStays,{city:'Fixture',checkIn:'2030-01-01',checkOut:'2030-01-02'}]]) {
+    for (const [fn,args] of [[anyApi.trips.list,{}],[anyApi.trips.getBudget,{tripId:trip}],[anyApi.trips.getFull,{tripId:trip}],[anyApi.tripExtras.listTodos,{tripId:trip}],[anyApi.tripExtras.getTodosState,{tripId:trip}],[anyApi.tripExtras.listLegs,{tripId:trip}],[anyApi.tripExtras.listFlights,{tripId:trip}],[anyApi.tripExtras.listStays,{tripId:trip}],[anyApi.travelCache.getCachedStays,{city:'Fixture',checkIn:'2030-01-01',checkOut:'2030-01-02'}]]) {
       await assert.rejects(client.query(fn,args), /Vault authentication required/);
     }
     for (const [fn,args] of [

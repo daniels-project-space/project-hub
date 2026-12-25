@@ -140,6 +140,16 @@ export const list = query({
   },
 });
 
+/** Small protected snapshot for revision-fenced budget controls. */
+export const getBudget = query({
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const trip = await ctx.db.get(tripId);
+    return trip ? { budgetGbp: trip.budgetGbp, revision: trip.budgetRevision ?? 0 } : null;
+  },
+});
+
 /** Full reactive view of one trip: the trip plus its days (sorted by dayIndex)
  *  and items (sorted by dayId then sortOrder). Drives the live widget UI.
  *  Returns null when the trip doesn't exist. */

@@ -40,3 +40,9 @@ it("does not allow an unversioned old screen to replace a newer budget", async (
   await expect(c.mutation(api.trips.update, { tripId, patch: { budgetGbp: 100 }, vaultToken })).rejects.toThrow();
   expect((await c.query(api.trips.getFull, { tripId, vaultToken }))!.trip.budgetGbp).toBe(500);
 });
+it("returns a protected zero-revision snapshot for an unset budget", async () => {
+  const c = convexTest(schema, modules);
+  const tripId = await c.mutation(api.trips.create, { title: "Synthetic trip", vaultToken });
+  const budget = await c.query(api.trips.getBudget, { tripId, vaultToken });
+  expect(budget?.revision).toBe(0); expect(budget?.budgetGbp).toBeUndefined();
+});

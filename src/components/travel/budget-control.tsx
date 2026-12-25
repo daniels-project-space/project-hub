@@ -11,7 +11,9 @@
  * total; Find passes it as a max-price filter to the hotel/flight search.
  */
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { type CSSProperties } from "react";
+import type { Id } from "../../../convex/_generated/dataModel";
+import { useTripBudget } from "./use-trip-budget";
 import { Wallet } from "lucide-react";
 
 // Budget slider range — total cap (GBP) used as the search ceiling in every mode.
@@ -49,37 +51,40 @@ export function nightsBetween(start?: string, end?: string): number {
   return Math.round((e - s) / 86_400_000);
 }
 
+export function BudgetStatus({ editor }: { editor: ReturnType<typeof useTripBudget> }) {
+  if (editor.locked || editor.error === "Vault sign-in required.") return <p role="status" className="text-[11px] text-paper-faint">Vault sign-in required.</p>;
+  if (editor.error) return <p role="alert" className="text-[11px] text-amber">Budget could not be loaded.</p>;
+  if (editor.snapshot === null) return <p role="status" className="text-[11px] text-paper-faint">Trip unavailable.</p>;
+  if (editor.notice === "uncertain") return <p role="alert" className="text-[11px] text-amber">Budget change could not be confirmed. <button type="button" className="underline" disabled={editor.busy} onClick={editor.retry}>Retry the same change</button></p>;
+  if (editor.notice === "conflict") return <p role="alert" className="text-[11px] text-amber">Budget changed elsewhere. Latest: {gbp(editor.snapshot?.budgetGbp ?? 0)}. <button type="button" className="underline" onClick={editor.useLatest}>Use latest</button>{" · "}<button type="button" className="underline disabled:opacity-50" disabled={!editor.snapshot || !editor.draft || editor.snapshot.revision <= editor.draft.revision} onClick={editor.applyDraft}>Apply my draft</button></p>;
+  if (editor.waiting) return <p role="status" className="text-[11px] text-paper-faint">Updating budget…</p>;
+  return null;
+}
+
 export function BudgetControl({
-  budgetGbp,
-  onSetBudget,
+  tripId,
   total,
   subLabel,
   defaultBudget = 1000,
 }: {
-  budgetGbp?: number;
-  onSetBudget: (v: number) => void;
+  tripId: Id<"trips"> | null;
   /** Total cost for the selected period (caller-computed). */
   total: number;
-  /** e.g. "5 nights" or "12–17 Jul" — describes the period the total covers. */
   subLabel?: string;
   defaultBudget?: number;
 }) {
+  const editor = useTripBudget(tripId);
+  const budgetGbp = editor.budget;
   const on = (budgetGbp ?? 0) > 0;
-  // Live slider position (updates on every drag tick for instant feedback);
-  // the value is committed to the trip on release to avoid write spam.
-  const [slider, setSlider] = useState<number>(
-    Math.min(BUDGET_MAX, budgetGbp && budgetGbp > 0 ? budgetGbp : defaultBudget),
-  );
-  useEffect(() => {
-    if (on) setSlider(Math.min(BUDGET_MAX, budgetGbp as number));
-  }, [budgetGbp, on]);
-
+  const slider = Math.min(BUDGET_MAX, budgetGbp && budgetGbp > 0 ? budgetGbp : defaultBudget);
   const shown = on ? slider : 0;
   const over = on && shown > 0 && total > shown;
   const pct = on && shown > 0 ? Math.min(100, (total / shown) * 100) : 0;
   // Slider fill % (thumb position along the 50–6000 track).
   const sliderVal = Math.min(BUDGET_MAX, Math.max(BUDGET_MIN, slider));
   const fillPct = ((sliderVal - BUDGET_MIN) / (BUDGET_MAX - BUDGET_MIN)) * 100;
+
+  if (editor.locked || editor.error) return <BudgetStatus editor={editor} />;
 
   return (
     <div className="space-y-1.5 rounded-lg border border-rule-soft/40 bg-ink-2/20 px-2.5 py-2">
@@ -89,11 +94,8 @@ export function BudgetControl({
           role="switch"
           aria-checked={on}
           aria-label="toggle budget"
-          onClick={() =>
-            onSetBudget(
-              on ? 0 : Math.min(BUDGET_MAX, budgetGbp && budgetGbp > 0 ? budgetGbp : defaultBudget),
-            )
-          }
+          disabled={editor.unavailable}
+          onClick={() => editor.toggle(on ? 0 : Math.min(BUDGET_MAX, defaultBudget))}
           className="flex items-center gap-1.5"
         >
           <span
@@ -131,10 +133,13 @@ export function BudgetControl({
             step={BUDGET_STEP}
             value={sliderVal}
             aria-label="budget amount"
-            onChange={(e) => setSlider(Number(e.target.value))}
-            onMouseUp={() => onSetBudget(slider)}
-            onTouchEnd={() => onSetBudget(slider)}
-            onKeyUp={() => onSetBudget(slider)}
+            disabled={editor.unavailable}
+            onPointerDown={editor.pointerDown}
+            onKeyDown={editor.begin}
+            onChange={(e) => editor.change(Number(e.target.value))}
+            onPointerUp={editor.commit}
+            onPointerCancel={editor.cancel}
+            onKeyUp={editor.commit}
             style={{ "--pct": `${fillPct}%` } as unknown as CSSProperties}
             className="budget-slider w-full"
           />
@@ -161,6 +166,7 @@ export function BudgetControl({
           />
         </div>
       )}
+      <BudgetStatus editor={editor} />
       {over && (
         <p className="text-[10px] text-rose-400">
           Over budget by {gbp(total - shown)}

@@ -172,7 +172,6 @@ function OverviewSidebar({
   legs,
   onFocus,
   total,
-  onSetBudget,
 }: {
   full: FullTrip;
   legs: Doc<"tripLegs">[] | undefined;
@@ -180,7 +179,6 @@ function OverviewSidebar({
   onFocus: (loc: { lat: number; lng: number }) => void;
   /** Total cost for the period (items + stays + flights). */
   total: number;
-  onSetBudget: (v: number) => void;
 }) {
   const { trip, days, items } = full;
   const dayById = useMemo(() => {
@@ -243,8 +241,8 @@ function OverviewSidebar({
       {/* budget toggle + period total (items + stays + flights) */}
       <div className="border-b border-rule-soft/40 p-4">
         <BudgetControl
-          budgetGbp={trip.budgetGbp}
-          onSetBudget={onSetBudget}
+          key={trip._id}
+          tripId={trip._id}
           total={total}
           subLabel={
             nightsBetween(trip.startDate, trip.endDate)
@@ -600,7 +598,6 @@ export default function TripPlannerPage() {
     api.tripExtras.listStays,
     tripId ? { tripId } : "skip",
   ) as Doc<"tripStays">[] | undefined;
-  const updateTrip = useMutation(api.trips.update);
 
   // Selected stop/leg → globe flies there. A fresh object identity each click
   // (even to the same coords) lets the globe's effect re-fire a fly-to.
@@ -671,11 +668,6 @@ export default function TripPlannerPage() {
       0,
     ) +
     (flights ?? []).reduce((s, x) => s + (x.priceGbp ?? 0), 0);
-  const setBudget = (v: number) =>
-    void updateTrip({
-      tripId,
-      patch: { budgetGbp: Number.isFinite(v) ? v : 0 },
-    });
 
   return (
     <main className="min-h-dvh">
@@ -690,7 +682,6 @@ export default function TripPlannerPage() {
                 legs={legs}
                 onFocus={(loc) => setFocus(loc)}
                 total={periodTotal}
-                onSetBudget={setBudget}
               />
             </div>
           </div>

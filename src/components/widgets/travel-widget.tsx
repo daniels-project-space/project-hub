@@ -504,7 +504,6 @@ function TripPanel({ tripId }: { tripId: Id<"trips"> | null }) {
     api.tripExtras.listFlights,
     tripId ? { tripId } : "skip",
   ) as Array<{ priceGbp?: number }> | undefined;
-  const updateTrip = useMutation(api.trips.update);
 
   const trip = full?.trip;
   const nights = nightsBetween(trip?.startDate, trip?.endDate);
@@ -521,14 +520,8 @@ function TripPanel({ tripId }: { tripId: Id<"trips"> | null }) {
     <div className="space-y-3">
       {trip && (
         <BudgetControl
-          budgetGbp={trip.budgetGbp}
-          onSetBudget={(v) =>
-            tripId &&
-            void updateTrip({
-              tripId,
-              patch: { budgetGbp: Number.isFinite(v) ? v : 0 },
-            })
-          }
+          key={trip._id}
+          tripId={trip._id}
           total={total}
           subLabel={nights ? `${nights} nights` : undefined}
         />
@@ -808,6 +801,7 @@ export function TravelWidget() {
             cashback booking chips) ── */}
         {mode === "trips" && (
           <TripsOverview
+            key={selectedId ?? "no-trip"}
             tripId={selectedId}
             trip={selectedTrip}
             trips={trips ?? []}
@@ -823,10 +817,6 @@ export function TravelWidget() {
             startDate={selectedTrip?.startDate}
             endDate={selectedTrip?.endDate}
             budgetGbp={selectedTrip?.budgetGbp}
-            onSetBudget={(v) =>
-              selectedId &&
-              void updateTrip({ tripId: selectedId, patch: { budgetGbp: v } })
-            }
           />
         )}
 
@@ -872,13 +862,8 @@ export function TravelWidget() {
             {/* Budget toggle + period total (respected by planTrip's hard cap) */}
             {trip && (
               <BudgetControl
-                budgetGbp={trip.budgetGbp}
-                onSetBudget={(v) =>
-                  void updateTrip({
-                    tripId: trip._id,
-                    patch: { budgetGbp: Number.isFinite(v) ? v : 0 },
-                  })
-                }
+                key={trip._id}
+                tripId={trip._id}
                 total={spent}
                 subLabel={days.length ? `${days.length} days` : undefined}
               />

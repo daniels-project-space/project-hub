@@ -55,6 +55,8 @@ import { BOOKING_PROVIDERS } from "@/lib/travel/booking-links";
 import { geocodePlace, searchPlaces, type GeoPlace } from "@/lib/travel/geocode";
 import { AirportField } from "@/components/travel/airport-field";
 import { TripJourney } from "@/components/travel/trip-journey";
+import { useTripBudget } from "@/components/travel/use-trip-budget";
+import { BudgetStatus } from "@/components/travel/budget-control";
 import { Sheet } from "@/components/ui/sheet";
 import type { GlobePoint, GlobeArc } from "@/components/travel/trip-globe";
 
@@ -1466,7 +1468,7 @@ export function TripsOverview({
   const [offersFor, setOffersFor] = useState<StayOption | null>(null);
   const [offersData, setOffersData] = useState<StayDetail | null>(null);
   const [offersLoading, setOffersLoading] = useState(false);
-  const [budgetDraft, setBudgetDraft] = useState<number | null>(null);
+  const budgetEditor = useTripBudget(tripId);
 
   const city = trip?.destCity || trip?.title || "";
   const travelers = trip?.travelers && trip.travelers > 0 ? trip.travelers : 1;
@@ -1480,7 +1482,7 @@ export function TripsOverview({
   const clamped = !!(nights && nights > 29);
   const effCheckOut =
     clamped && trip?.startDate ? addDays(trip.startDate, 29) : trip?.endDate;
-  const budget = budgetDraft ?? trip?.budgetGbp ?? 0;
+  const budget = budgetEditor.locked || budgetEditor.error ? 0 : (budgetEditor.budget ?? trip?.budgetGbp ?? 0);
   const perNightBudget = budget && nights ? Math.max(20, Math.floor(budget / nights)) : undefined;
   // Every rail respects the budget: keep stays whose nightly rate fits (or whose
   // price is unknown, so we don't hide a maybe-fine option).
@@ -2088,14 +2090,20 @@ export function TripsOverview({
                 max={8000}
                 step={50}
                 value={budget || 100}
-                onChange={(ev) => setBudgetDraft(Number(ev.target.value))}
-                onMouseUp={() => budgetDraft != null && void updateTrip({ tripId, patch: { budgetGbp: budgetDraft } })}
-                onTouchEnd={() => budgetDraft != null && void updateTrip({ tripId, patch: { budgetGbp: budgetDraft } })}
+                aria-label="trip overview budget"
+                disabled={budgetEditor.unavailable}
+                onPointerDown={budgetEditor.pointerDown}
+                onKeyDown={budgetEditor.begin}
+                onChange={(ev) => budgetEditor.change(Number(ev.target.value))}
+                onPointerUp={budgetEditor.commit}
+                onPointerCancel={budgetEditor.cancel}
+                onKeyUp={budgetEditor.commit}
                 className="h-1 flex-1 cursor-pointer appearance-none rounded-full bg-ink-3 accent-[var(--color-brass)]"
               />
               <span className="font-mono text-[12px] font-bold tabular-nums text-brass">{gbp(budget || 0)}</span>
               {perNightBudget && <span className="font-mono text-[10px] text-paper-faint">≤{gbp(perNightBudget)}/nt</span>}
             </div>
+            <BudgetStatus editor={budgetEditor} />
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">

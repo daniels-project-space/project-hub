@@ -91,14 +91,12 @@ export function FindMode({
   startDate,
   endDate,
   budgetGbp,
-  onSetBudget,
 }: {
   tripId: Id<"trips"> | null;
   destCity?: string;
   startDate?: string;
   endDate?: string;
   budgetGbp?: number;
-  onSetBudget: (v: number) => void;
 }) {
   const [tab, setTab] = useState<"stays" | "flights">("stays");
 
@@ -124,8 +122,8 @@ export function FindMode({
   return (
     <div className="space-y-3">
       <BudgetControl
-        budgetGbp={budgetGbp}
-        onSetBudget={onSetBudget}
+        key={tripId ?? "no-trip"}
+        tripId={tripId}
         total={total}
         subLabel={tripNights ? `${tripNights} nights` : "saved"}
       />
