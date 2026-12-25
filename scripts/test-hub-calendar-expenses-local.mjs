@@ -149,6 +149,22 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
       await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
     }
     console.log('Ten concurrent manual/scheduled hunt claims passed without provider calls.');
+    for(let i=0;i<5;i++) {
+      const id=await client.mutation(anyApi.hunts.add,{query:'Synthetic blocked recovery',vaultSession:session});
+      const token='fixture-block-'+i;
+      await admin.mutation(anyApi.hunts._claimRun,{id,token,scheduled:false});
+      await admin.mutation(anyApi.hunts._markRunBlocked,{id,token});
+      const results=await Promise.allSettled([
+        client.mutation(anyApi.hunts.clearBlocked,{id,expectedToken:token,vaultSession:session}),
+        rival.mutation(anyApi.hunts.clearBlocked,{id,expectedToken:token,vaultSession:session}),
+      ]);
+      assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+      assert.equal(results.filter(r=>r.status==='rejected').length,1);
+      const row=(await client.query(anyApi.hunts.list,{vaultSession:session})).find(h=>h._id===id);
+      assert.equal(row.active,false);assert.equal(row.runClaim,undefined);
+      await client.mutation(anyApi.hunts.remove,{id,vaultSession:session});
+    }
+    console.log('Five blocked-hunt recovery races passed; hunts remained paused.');
     const nextEnv={PATH:process.env.PATH,HOME:tmp,NODE_ENV:'development',NEXT_TELEMETRY_DISABLED:'1',NEXT_PUBLIC_CONVEX_URL:url,PROJECT_HUB_VAULT_SESSION_SECRET:sessionSecret,NEXT_FONT_GOOGLE_MOCKED_RESPONSES:fontFixture};
     next=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--webpack','--hostname','127.0.0.1','--port',String(web)],{cwd:app,env:nextEnv,stdio:'ignore',detached:true});
     await until(async()=>{if(next.exitCode!==null)throw Error('Next exited');try{return(await fetch(origin+'/api/vault/session')).ok}catch{return false}},'local Next',900);

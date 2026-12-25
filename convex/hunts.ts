@@ -140,6 +140,21 @@ export const remove = mutation({
   },
 });
 
+/** Release only a claim that made no provider request; leave the hunt paused. */
+export const clearBlocked = mutation({
+  args: { ...hubCredentials, id: v.id("hunts"), expectedToken: v.string() },
+  handler: async (ctx, { id, expectedToken, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    await requireHubHuntAction(ctx, { vaultToken, vaultSession });
+    const hunt = await ctx.db.get(id);
+    if (!hunt || hunt.runClaim?.state !== "blocked" || hunt.runClaim.token !== expectedToken) {
+      throw new Error("Blocked hunt state changed; review it before trying again.");
+    }
+    await ctx.db.patch(id, { active: false, runClaim: undefined });
+    return { cleared: true, active: false };
+  },
+});
+
 /** Kick a single hunt check immediately from the widget ("check now"). */
 export const runNow = action({
   args: { ...hubCredentials, id: v.id("hunts") },

@@ -82,6 +82,37 @@ it("blocks a hunt with missing provider credentials without consuming a run or r
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it("only permits an authorized, exact blocked-claim recovery and leaves the hunt paused", async () => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 }));
+  await c.action(api.hunts.runNow, { id, vaultSession });
+  const claim = (await c.run(async ctx => ctx.db.get(id)))!.runClaim!;
+  const clear = (args: object) => c.mutation((api.hunts as never as { clearBlocked: never }).clearBlocked, args as never);
+  await expect(clear({ id, expectedToken: claim.token })).rejects.toThrow();
+  const dataOnly = "d".repeat(40), huntOnly = "h".repeat(40);
+  await c.run(async ctx => {
+    for (const [name, token, services] of [["data", dataOnly, ["project-hub-data"]], ["hunt", huntOnly, ["project-hub-hunt-actions"]]] as const)
+      await ctx.db.insert("vaultClients", { name, token, services: [...services], canWrite: true, active: true, createdAt: 1, updatedAt: 1 });
+  });
+  for (const vaultToken of [dataOnly, huntOnly]) await expect(clear({ id, expectedToken: claim.token, vaultToken })).rejects.toThrow();
+  await expect(clear({ id, expectedToken: "stale", vaultSession })).rejects.toThrow();
+  await clear({ id, expectedToken: claim.token, vaultSession });
+  const recovered = await c.run(async ctx => ctx.db.get(id));
+  expect(recovered?.active).toBe(false); expect(recovered?.runClaim).toBeUndefined();
+  expect(await c.action(internal.huntActions.enqueueDueHunts, {})).toMatchObject({ dueCount: 0, ran: 0 });
+  await expect(clear({ id, expectedToken: claim.token, vaultSession })).rejects.toThrow();
+});
+
+it.each(["running", "uncertain"] as const)("never clears a %s claim through blocked recovery", async state => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => ctx.db.insert("hunts", { query: "Fixture", active: true, createdAt: 1, runClaim: { token: "fixture-token", startedAt: 1, state } }));
+  const clear = (api.hunts as never as { clearBlocked: never }).clearBlocked;
+  await expect(c.mutation(clear, { id, expectedToken: "fixture-token", vaultSession } as never)).rejects.toThrow();
+  expect((await c.run(async ctx => ctx.db.get(id)))?.runClaim?.state).toBe(state);
+});
+
 it("keeps a failed scheduled hunt fenced while allowing other due hunts to finish", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
     const url = String(input);
