@@ -60,6 +60,82 @@ it("keeps an uncertain provider failure fenced from manual and scheduled retries
   } finally { warn.mockRestore(); }
 });
 
+it.each([
+  ["empty content", ""],
+  ["non-JSON text", "synthetic prose without structured result"],
+  ["missing decision", '{"summary":"Synthetic result"}'],
+  ["string decision", '{"found":"false","summary":"Synthetic result"}'],
+  ["empty summary", '{"found":false,"summary":"  "}'],
+] as const)("keeps %s from becoming a successful hunt result", async (_label, content) => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  const fetchMock = vi.fn(async (input: string | URL | Request) => String(input).startsWith("https://serpapi.com/")
+    ? Response.json({ organic_results: [] })
+    : Response.json({ choices: [{ message: { content } }] }));
+  vi.stubGlobal("fetch", fetchMock);
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => {
+    for (const [service,keyName] of [["serpapi","SERPAPI_KEY"],["openrouter","OPENROUTER_API_KEY"]])
+      await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
+    return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
+  });
+  await expect(c.action(api.hunts.runNow, { id, vaultSession })).rejects.toThrow("could not be confirmed");
+  const row = await c.run(async ctx => ctx.db.get(id));
+  expect(row?.active).toBe(true); expect(row?.runs ?? 0).toBe(0); expect(row?.lastResult).toBeUndefined();
+  expect(row?.runClaim?.state).toBe("uncertain");
+  expect(await c.action(internal.huntActions.enqueueDueHunts, {})).toMatchObject({ dueCount: 0 });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])("records a genuine boolean %s decision and keeps supported JSON wrapping", async found => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => String(input).startsWith("https://serpapi.com/")
+    ? Response.json({ organic_results: [] })
+    : Response.json({ choices: [{ message: { content: `Result: ${JSON.stringify({ found, summary: "Synthetic result" })}` } }] })));
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => {
+    for (const [service,keyName] of [["serpapi","SERPAPI_KEY"],["openrouter","OPENROUTER_API_KEY"]])
+      await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
+    return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
+  });
+  expect(await c.action(api.hunts.runNow, { id, vaultSession })).toEqual({ found, summary: "Synthetic result" });
+  const row = await c.run(async ctx => ctx.db.get(id));
+  expect(row?.runs).toBe(1); expect(row?.active).toBe(!found); expect(row?.runClaim).toBeUndefined();
+});
+
+it.each([
+  ["provider error", { error: "Synthetic provider error" }],
+  ["unexpected payload", { unrelated: "Synthetic" }],
+  ["invalid results", { organic_results: "not-an-array" }],
+] as const)("does not evaluate a %s search response as an empty result", async (_label, payload) => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  const fetchMock = vi.fn(async () => Response.json(payload)); vi.stubGlobal("fetch", fetchMock);
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => {
+    for (const [service,keyName] of [["serpapi","SERPAPI_KEY"],["openrouter","OPENROUTER_API_KEY"]])
+      await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
+    return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
+  });
+  await expect(c.action(api.hunts.runNow, { id, vaultSession })).rejects.toThrow("could not be confirmed");
+  const row = await c.run(async ctx => ctx.db.get(id));
+  expect(row?.runClaim?.state).toBe("uncertain"); expect(row?.runs ?? 0).toBe(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("accepts a structurally valid empty search result", async () => {
+  vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => String(input).startsWith("https://serpapi.com/")
+    ? Response.json({ search_information: { organic_results_state: "Fully empty" } })
+    : Response.json({ choices: [{ message: { content: '{"found":false,"summary":"No matching result"}' } }] })));
+  const c = convexTest(schema, modules), vaultSession = createVaultSession();
+  const id = await c.run(async ctx => {
+    for (const [service,keyName] of [["serpapi","SERPAPI_KEY"],["openrouter","OPENROUTER_API_KEY"]])
+      await ctx.db.insert("secrets", { service, keyName, value: "synthetic-only", scopes: [], aliases: [], sourceFiles: [] });
+    return await ctx.db.insert("hunts", { query: "Synthetic hunt", active: true, createdAt: 1 });
+  });
+  expect(await c.action(api.hunts.runNow, { id, vaultSession })).toEqual({ found: false, summary: "No matching result" });
+  expect((await c.run(async ctx => ctx.db.get(id)))?.runs).toBe(1);
+});
+
 it("rechecks the due time at the shared scheduled claim", async () => {
   vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
   const c = convexTest(schema, modules), vaultSession = createVaultSession();

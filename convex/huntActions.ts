@@ -73,6 +73,12 @@ async function webSignal(query: string, apiKey: string): Promise<string> {
     `https://serpapi.com/search.json?engine=google&num=10` +
     `&q=${encodeURIComponent(query)}&api_key=${encodeURIComponent(apiKey)}`;
   const j = await safeJson(url);
+  if (!j || typeof j !== "object" || Array.isArray(j) || j.error ||
+      (j.organic_results !== undefined && !Array.isArray(j.organic_results)) ||
+      (j.shopping_results !== undefined && !Array.isArray(j.shopping_results)) ||
+      (j.organic_results === undefined && j.shopping_results === undefined && !j.search_information && !j.search_metadata)) {
+    throw new Error("Hunt search response invalid");
+  }
   const organic: any[] = j?.organic_results ?? [];
   const shopping: any[] = j?.shopping_results ?? [];
   const lines: string[] = [];
@@ -123,19 +129,21 @@ async function llmEvaluate(
     }),
   });
 
-  const text: string = j?.choices?.[0]?.message?.content ?? "";
-  if (!text) return { found: false, summary: "LLM returned no content." };
+  const text: unknown = j?.choices?.[0]?.message?.content;
+  if (typeof text !== "string" || !text.trim()) throw new Error("Hunt provider result invalid");
+  let parsed: unknown;
   try {
     const m = text.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(m ? m[0] : text);
-    return {
-      found: !!parsed.found,
-      summary: String(parsed.summary ?? text).slice(0, RESULT_MAX),
-    };
+    parsed = JSON.parse(m ? m[0] : text);
   } catch {
-    // Non-JSON fallback: keep the prose, treat as "not found yet".
-    return { found: false, summary: text.slice(0, RESULT_MAX) };
+    throw new Error("Hunt provider result invalid");
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+      !("found" in parsed) || typeof parsed.found !== "boolean" ||
+      !("summary" in parsed) || typeof parsed.summary !== "string" || !parsed.summary.trim()) {
+    throw new Error("Hunt provider result invalid");
+  }
+  return { found: parsed.found, summary: parsed.summary.trim().slice(0, RESULT_MAX) };
 }
 
 /**
