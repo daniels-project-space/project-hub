@@ -408,8 +408,41 @@ export const _claimPlaceEnrichment = internalMutation({
     if (!await ctx.db.get(tripId)) return { claimed: false, reason: "trip not found" };
     const running = await ctx.db.query("placeEnrichmentRuns").withIndex("by_trip", q => q.eq("tripId", tripId)).unique();
     if (running) return { claimed: false, reason: "enrichment already in progress" };
-    await ctx.db.insert("placeEnrichmentRuns", { tripId, token, startedAt: Date.now() });
+    await ctx.db.insert("placeEnrichmentRuns", { tripId, token, startedAt: Date.now(), phase: "prepared" });
     return { claimed: true };
+  },
+});
+
+/** This transition fences a worker whose prepared claim was recovered. */
+export const _startPlaceEnrichmentProvider = internalMutation({
+  args: { tripId: v.id("trips"), token: v.string() },
+  handler: async (ctx, { tripId, token }) => {
+    const running = await ctx.db.query("placeEnrichmentRuns").withIndex("by_trip", q => q.eq("tripId", tripId)).unique();
+    if (!running || running.token !== token || running.phase !== "prepared") return false;
+    await ctx.db.patch(running._id, { phase: "provider_started" });
+    return true;
+  },
+});
+
+/** An owner can inspect a claim without exposing its worker token. */
+export const getPlaceEnrichmentState = query({
+  args: { ...hubCredentials, tripId: v.id("trips") },
+  handler: async (ctx, { tripId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, false);
+    const run = await ctx.db.query("placeEnrichmentRuns").withIndex("by_trip", q => q.eq("tripId", tripId)).unique();
+    return run ? { runId: run._id, startedAt: run.startedAt, phase: run.phase ?? "provider_started" } : null;
+  },
+});
+
+/** Never clear a run that might have reached a paid provider. */
+export const clearPreparedPlaceEnrichment = mutation({
+  args: { ...hubCredentials, tripId: v.id("trips"), expectedRunId: v.id("placeEnrichmentRuns") },
+  handler: async (ctx, { tripId, expectedRunId, vaultToken, vaultSession }) => {
+    await requireHubDataAccess(ctx, { vaultToken, vaultSession }, true);
+    const run = await ctx.db.query("placeEnrichmentRuns").withIndex("by_trip", q => q.eq("tripId", tripId)).unique();
+    if (!run || run._id !== expectedRunId || run.phase !== "prepared") return false;
+    await ctx.db.delete(run._id);
+    return true;
   },
 });
 

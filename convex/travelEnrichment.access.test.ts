@@ -57,6 +57,34 @@ describe("place enrichment concurrency", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("only recovers an observed pre-provider claim and fences its former worker", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    expect(await c.mutation(internal.trips._claimPlaceEnrichment, { tripId, token: "first" })).toEqual({ claimed: true });
+    const state = await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession });
+    expect(state).toMatchObject({ phase: "prepared" });
+    await expect(c.query(api.trips.getPlaceEnrichmentState, { tripId })).rejects.toThrow();
+    await expect(c.mutation(api.trips.clearPreparedPlaceEnrichment, { tripId, expectedRunId: state!.runId })).rejects.toThrow();
+    expect(await c.mutation(api.trips.clearPreparedPlaceEnrichment, { tripId, expectedRunId: state!.runId, vaultSession })).toBe(true);
+    expect(await c.mutation(internal.trips._startPlaceEnrichmentProvider, { tripId, token: "first" })).toBe(false);
+    expect(await c.mutation(internal.trips._claimPlaceEnrichment, { tripId, token: "second" })).toEqual({ claimed: true });
+    expect(await c.mutation(api.trips.clearPreparedPlaceEnrichment, { tripId, expectedRunId: state!.runId, vaultSession })).toBe(false);
+    expect(await c.mutation(internal.trips._startPlaceEnrichmentProvider, { tripId, token: "second" })).toBe(true);
+    const started = await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession });
+    expect(started).toMatchObject({ phase: "provider_started" });
+    expect(await c.mutation(api.trips.clearPreparedPlaceEnrichment, { tripId, expectedRunId: started!.runId, vaultSession })).toBe(false);
+  });
+
+  it("never treats a phase-less legacy claim as safe to clear", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    const runId = await c.run(async ctx => ctx.db.insert("placeEnrichmentRuns", { tripId, token: "legacy", startedAt: 1 }));
+    expect((await c.query(api.trips.getPlaceEnrichmentState, { tripId, vaultSession }))?.phase).toBe("provider_started");
+    expect(await c.mutation(api.trips.clearPreparedPlaceEnrichment, { tripId, expectedRunId: runId, vaultSession })).toBe(false);
+  });
+
   it("holds an uncertain provider failure and does not issue another lookup", async () => {
     vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
     vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));

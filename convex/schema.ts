@@ -377,6 +377,8 @@ export default defineSchema({
   // Claims do not expire: an interrupted provider request may have incurred cost.
   placeEnrichmentRuns: defineTable({
     tripId: v.id("trips"), token: v.string(), startedAt: v.number(),
+    // Missing phase from an older writer is treated as potentially dispatched.
+    phase: v.optional(v.union(v.literal("prepared"), v.literal("provider_started"))),
   }).index("by_trip", ["tripId"]),
 
   // A stored upload owns one decision even if the caller loses its response.

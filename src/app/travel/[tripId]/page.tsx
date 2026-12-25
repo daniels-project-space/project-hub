@@ -62,6 +62,7 @@ import { findAirport } from "@/lib/travel/airports";
 import { decodePolyline } from "@/lib/travel/polyline";
 import { BudgetControl, nightsBetween } from "@/components/travel/budget-control";
 import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
+import { PlaceEnrichmentStatus } from "@/components/travel/place-enrichment-status";
 
 // SSR SAFETY: trip-globe (react-globe.gl → three) touches window at import time.
 // The ONLY entry point is this dynamic import with ssr:false, so the module is
@@ -671,6 +672,7 @@ export default function TripPlannerPage() {
     <main className="min-h-dvh">
       <TopBar title={full.trip.title} />
       <div className="mx-auto max-w-[1600px] px-5 py-5 lg:px-8 lg:py-6">
+        <PlaceEnrichmentStatus key={tripId} tripId={tripId} />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* LEFT — overview (persistent, scrollable on lg) */}
           <div className="lg:col-span-3">

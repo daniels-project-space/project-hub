@@ -77,6 +77,9 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       export const claimPlace = action({ args: { tripId: v.id('trips'), token: v.string() }, handler: async (ctx, args) => {
         return await ctx.runMutation(internal.trips._claimPlaceEnrichment, args);
       }});
+      export const startPlace = action({ args: { tripId: v.id('trips'), token: v.string() }, handler: async (ctx, args) => {
+        return await ctx.runMutation(internal.trips._startPlaceEnrichmentProvider, args);
+      }});
       export const releasePlace = action({ args: { tripId: v.id('trips'), token: v.string() }, handler: async (ctx, args) => {
         return await ctx.runMutation(internal.trips._releasePlaceEnrichment, args);
       }});
@@ -186,6 +189,24 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.equal(await client.action(anyApi.plannerFixture.releasePlace,{tripId:trip,token:'wrong'}),false);
       assert.equal((await client.action(anyApi.plannerFixture.claimPlace,{tripId:trip,token:'third'})).claimed,false);
       assert.equal(await client.action(anyApi.plannerFixture.releasePlace,{tripId:trip,token:winner}),true);
+    }
+    for (let i = 0; i < 10; i++) {
+      const token = `recovery-race-${i}`;
+      assert.equal((await client.action(anyApi.plannerFixture.claimPlace,{tripId:trip,token})).claimed,true);
+      const state = await client.query(anyApi.trips.getPlaceEnrichmentState,{tripId:trip,vaultSession});
+      await assert.rejects(client.query(anyApi.trips.getPlaceEnrichmentState,{tripId:trip}), /Vault authentication required/);
+      await assert.rejects(client.mutation(anyApi.trips.clearPreparedPlaceEnrichment,{tripId:trip,expectedRunId:state.runId}), /Vault authentication required/);
+      const [started, cleared] = await Promise.all([
+        client.action(anyApi.plannerFixture.startPlace,{tripId:trip,token}),
+        client.mutation(anyApi.trips.clearPreparedPlaceEnrichment,{tripId:trip,expectedRunId:state.runId,vaultSession}),
+      ]);
+      assert.notEqual(started,cleared);
+      if (started) {
+        assert.equal(await client.mutation(anyApi.trips.clearPreparedPlaceEnrichment,{tripId:trip,expectedRunId:state.runId,vaultSession}),false);
+        assert.equal(await client.action(anyApi.plannerFixture.releasePlace,{tripId:trip,token}),true);
+      } else {
+        assert.equal(await client.action(anyApi.plannerFixture.startPlace,{tripId:trip,token}),false);
+      }
     }
     const emptyBudget = await client.query(anyApi.trips.getBudget,{tripId:trip,vaultSession});
     assert.equal(emptyBudget.revision,0); assert.equal(emptyBudget.budgetGbp,undefined);

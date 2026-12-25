@@ -46,6 +46,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { WidgetSlot } from "../widget-slot";
 import { BudgetControl, nightsBetween } from "@/components/travel/budget-control";
 import { GuardedItineraryTimeline } from "@/components/travel/guarded-itinerary-timeline";
+import { PlaceEnrichmentStatus } from "@/components/travel/place-enrichment-status";
 import { Badge } from "@/components/ui/badge";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -768,6 +769,7 @@ export function TravelWidget() {
       }
     >
       <div className="p-4 space-y-3">
+        {selectedId && <PlaceEnrichmentStatus key={selectedId} tripId={selectedId} />}
         {/* Header: selector + mode switch + save */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">

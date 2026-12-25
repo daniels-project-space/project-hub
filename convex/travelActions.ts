@@ -600,6 +600,7 @@ export const enrichTripPlacesInternal = internalAction({
     const cap = Math.min(typeof limit === "number" ? limit : 40, 60);
 
     let enriched = 0;
+    let providerStarted = false;
     for (const it of full.items as any[]) {
       if (enriched >= cap) break;
       if (!PLACE_KINDS.has(it.kind)) continue;
@@ -615,6 +616,11 @@ export const enrichTripPlacesInternal = internalAction({
       let mutationStarted = false;
 
       try {
+        if (!providerStarted) {
+          const started = await ctx.runMutation(internal.trips._startPlaceEnrichmentProvider, { tripId, token });
+          if (!started) return { enriched, reason: "enrichment claim no longer active" };
+          providerStarted = true;
+        }
         // 1) Resolve the place id.
         const fpRes = await fetch(
           `${GP_FINDPLACE}?input=${encodeURIComponent(query)}&inputtype=textquery&fields=place_id&key=${apiKey}`,
