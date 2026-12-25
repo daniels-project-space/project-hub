@@ -38,7 +38,7 @@ test('data and wealth-action entry paths require a scoped credential on an isola
     // This adapter exists only in the disposable, network-isolated backend.
     fs.writeFileSync(path.join(dir, 'convex/plannerFixture.ts'), `
       import { action, mutation, query } from './_generated/server';
-      import { internal } from './_generated/api';
+      import { api, internal } from './_generated/api';
       import { v } from 'convex/values';
       export const seed = mutation({ args: {}, handler: async (ctx) => {
         await ctx.db.insert('secrets', { service: 'anthropic', keyName: 'ANTHROPIC_API_KEY', value: 'synthetic-only', scopes: [], aliases: [], sourceFiles: [] });
@@ -56,6 +56,23 @@ test('data and wealth-action entry paths require a scoped credential on an isola
         const { draftId } = await ctx.runMutation(internal.trips.beginPlannerDraft, { operationId: crypto.randomUUID(), requestFingerprint: 'f'.repeat(64) });
         await ctx.runMutation(internal.trips.savePlannerDraft, { draftId, newTrip: { title: 'New race fixture' }, days: [{ dayIndex: 0, items: [{ kind: 'place', title: 'Generated' }] }] });
         return draftId;
+      }});
+      export const renameItem = mutation({ args: { itemId: v.id('tripItems') }, handler: async (ctx, { itemId }) => {
+        await ctx.db.patch(itemId, { title: 'After upload' });
+      }});
+      export const uploadReplay = action({ args: { tripId: v.id('trips'), itemId: v.id('tripItems') }, handler: async (ctx, { tripId, itemId }) => {
+        const uploadedImageId = await ctx.storage.store(new Blob(['synthetic image']));
+        const image = await ctx.storage.getUrl(uploadedImageId);
+        if (!image) throw new Error('Missing fixture upload');
+        const args = { tripId, itemId, uploadedImageId, expected: { title: 'Upload fixture', kind: 'place', destCity: '' }, patch: { image } };
+        const results = await Promise.all([ctx.runMutation(internal.trips._applyPlaceEnrichment, args), ctx.runMutation(internal.trips._applyPlaceEnrichment, args)]);
+        await ctx.runMutation(api.plannerFixture.renameItem, { itemId });
+        const replay = await ctx.runMutation(internal.trips._applyPlaceEnrichment, args);
+        const rejectedId = await ctx.storage.store(new Blob(['synthetic rejected image']));
+        const rejectedImage = await ctx.storage.getUrl(rejectedId);
+        const rejectedArgs = { ...args, uploadedImageId: rejectedId, patch: { image: rejectedImage! } };
+        const rejected = await Promise.all([ctx.runMutation(internal.trips._applyPlaceEnrichment, rejectedArgs), ctx.runMutation(internal.trips._applyPlaceEnrichment, rejectedArgs)]);
+        return { results, replay, stillStored: !!(await ctx.storage.getUrl(uploadedImageId)), rejected, rejectedStored: !!(await ctx.storage.getUrl(rejectedId)) };
       }});
       export const applyPlace = action({ args: { tripId: v.id('trips'), itemId: v.id('tripItems') }, handler: async (ctx, { tripId, itemId }) => {
         return await ctx.runMutation(internal.trips._applyPlaceEnrichment, { tripId, itemId, expected: { title: 'Fixture', kind: 'place', destCity: '' }, patch: { link: 'https://provider.example/place' } });
@@ -209,6 +226,14 @@ test('data and wealth-action entry paths require a scoped credential on an isola
       assert.equal(drafts[0].days[0].items[0].title, 'Generated');
     }
     const dayId = await client.mutation(anyApi.trips.addDay,{tripId:trip,dayIndex:0,vaultSession});
+    const uploadItem = await client.mutation(anyApi.trips.addItem,{tripId:trip,dayId,kind:'place',title:'Upload fixture',vaultSession});
+    const uploadReplay = await client.action(anyApi.plannerFixture.uploadReplay,{tripId:trip,itemId:uploadItem});
+    assert.deepEqual(uploadReplay.results,[{applied:true},{applied:true}]);
+    assert.deepEqual(uploadReplay.replay,{applied:true});
+    assert.equal(uploadReplay.stillStored,true);
+    assert.deepEqual(uploadReplay.rejected,[{applied:false},{applied:false}]);
+    assert.equal(uploadReplay.rejectedStored,false);
+    await client.mutation(anyApi.trips.removeItem,{itemId:uploadItem,vaultSession});
     const itemId = await client.mutation(anyApi.trips.addItem,{tripId:trip,dayId,kind:'place',title:'Fixture',vaultSession});
     await client.mutation(anyApi.trips.updateItem, { itemId, patch: { link: 'https://owner.example/place' }, vaultSession });
     assert.deepEqual(await client.action(anyApi.plannerFixture.applyPlace, { tripId: trip, itemId }), { applied: false });

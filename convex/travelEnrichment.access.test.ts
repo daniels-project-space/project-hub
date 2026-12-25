@@ -8,6 +8,21 @@ const modules = import.meta.glob("./**/*.*s");
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("place enrichment concurrency", () => {
+  it("keeps an accepted upload when its mutation is replayed after an edit", async () => {
+    vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+    const c = convexTest(schema, modules), vaultSession = createVaultSession();
+    const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+    const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+    const itemId = await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+    const uploadedImageId = await c.run(async ctx => ctx.storage.store(new Blob(["synthetic image"])));
+    const image = await c.run(async ctx => ctx.storage.getUrl(uploadedImageId));
+    const args = { tripId, itemId, uploadedImageId, expected: { title: "Fixture place", kind: "place", destCity: "" }, patch: { image: image! } };
+    expect(await c.mutation(internal.trips._applyPlaceEnrichment, args)).toEqual({ applied: true });
+    await c.mutation(api.trips.updateItem, { itemId, patch: { title: "Changed place" }, vaultSession });
+    expect(await c.mutation(internal.trips._applyPlaceEnrichment, args)).toEqual({ applied: true });
+    await expect(c.mutation(internal.trips._applyPlaceEnrichment, { ...args, patch: { image: "https://different.example/image" } })).rejects.toThrow("different enrichment request");
+    expect(await c.run(async ctx => ctx.storage.getUrl(uploadedImageId))).toBe(image);
+  });
   for (const entry of ["public", "internal"] as const) {
     for (const edit of ["link", "title", "destination", "address", "kind", "remove"] as const) {
       it(`preserves a concurrent ${edit} edit through the ${entry} entry path`, async () => {
@@ -62,8 +77,36 @@ describe("place enrichment concurrency", () => {
       const item = (await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0];
       expect(item?.link).toBe("https://owner.example/place");
       expect(item?.image).toBeTruthy();
+      expect(await c.run(async ctx => (await ctx.db.system.query("_storage").collect()).length)).toBe(1);
       expect(result.enriched).toBe(1);
       expect(step).toBe(3);
+    });
+
+    it(`deletes an unreferenced upload after the item changes through the ${entry} path`, async () => {
+      vi.stubEnv("PROJECT_HUB_VAULT_SESSION_SECRET", "s".repeat(48));
+      vi.stubEnv("VAULT_ROOT_TOKEN", "q".repeat(40));
+      vi.stubEnv("VAULT_ACCESS_TOKEN", "q".repeat(40));
+      const c = convexTest(schema, modules), vaultSession = createVaultSession();
+      const tripId = await c.mutation(api.trips.create, { title: "Fixture", vaultSession });
+      const dayId = await c.mutation(api.trips.addDay, { tripId, dayIndex: 0, vaultSession });
+      const itemId = await c.mutation(api.trips.addItem, { tripId, dayId, title: "Fixture place", kind: "place", vaultSession });
+      await c.run(async ctx => ctx.db.insert("secrets", { service: "google", keyName: "GOOGLE_PLACES_API_KEY", value: "synthetic-key", scopes: [], aliases: [], sourceFiles: [] }));
+      let step = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        step += 1;
+        if (step === 1) return Response.json({ candidates: [{ place_id: "synthetic-place" }] });
+        if (step === 2) return Response.json({ result: { photos: [{ photo_reference: "synthetic-photo" }] } });
+        await c.mutation(api.trips.updateItem, { itemId, patch: { title: "Changed place" }, vaultSession });
+        return new Response("synthetic image bytes", { headers: { "content-type": "image/png" } });
+      }));
+      const result = entry === "public"
+        ? await c.action(api.travelActions.enrichTripPlaces, { tripId, vaultSession })
+        : await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId });
+      const item = (await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0];
+      expect(item?.title).toBe("Changed place");
+      expect(item?.image).toBeUndefined();
+      expect(result.enriched).toBe(0);
+      expect(await c.run(async ctx => (await ctx.db.system.query("_storage").collect()).length)).toBe(0);
     });
 
     it(`preserves a concurrently added image through the ${entry} path`, async () => {
@@ -90,6 +133,7 @@ describe("place enrichment concurrency", () => {
         : await c.action(internal.travelActions.enrichTripPlacesInternal, { tripId });
       const item = (await c.query(api.trips.getFull, { tripId, vaultSession }))?.items[0];
       expect(item?.image).toBe("https://owner.example/image");
+      expect(await c.run(async ctx => (await ctx.db.system.query("_storage").collect()).length)).toBe(0);
       expect(item?.link).toBe("https://provider.example/place");
       expect(result.enriched).toBe(1);
     });

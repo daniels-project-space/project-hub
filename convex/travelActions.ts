@@ -605,6 +605,8 @@ export const enrichTripPlacesInternal = internalAction({
 
       const query = [title, it.address || destCity].filter(Boolean).join(", ");
       const patch: { image?: string; link?: string } = {};
+      let uploadedImageId: Id<"_storage"> | undefined;
+      let mutationStarted = false;
 
       try {
         // 1) Resolve the place id.
@@ -637,9 +639,13 @@ export const enrichTripPlacesInternal = internalAction({
               );
               if (photoRes.ok) {
                 const blob = await photoRes.blob();
-                const storageId = await ctx.storage.store(blob);
-                const url = await ctx.storage.getUrl(storageId);
+                uploadedImageId = await ctx.storage.store(blob);
+                const url = await ctx.storage.getUrl(uploadedImageId);
                 if (url) patch.image = url;
+                else {
+                  await ctx.storage.delete(uploadedImageId);
+                  uploadedImageId = undefined;
+                }
               }
             }
           }
@@ -649,8 +655,9 @@ export const enrichTripPlacesInternal = internalAction({
         }
 
         if (patch.image !== undefined || patch.link !== undefined) {
+          mutationStarted = true;
           const result = await ctx.runMutation(internal.trips._applyPlaceEnrichment, {
-            tripId,
+            uploadedImageId, tripId,
             itemId: it._id,
             expected: { title: it.title, kind: it.kind, address: it.address, destCity },
             patch,
@@ -658,6 +665,11 @@ export const enrichTripPlacesInternal = internalAction({
           if (result.applied) enriched += 1;
         }
       } catch {
+        // Before dispatch there is no possible item reference to this upload.
+        // Once dispatched the mutation owns cleanup, even if its response is lost.
+        if (uploadedImageId && !mutationStarted) {
+          try { await ctx.storage.delete(uploadedImageId); } catch { /* retain for later inspection */ }
+        }
         /* one bad lookup shouldn't abort the batch */
       }
     }

@@ -406,18 +406,35 @@ export const _applyPlaceEnrichment = internalMutation({
     tripId: v.id("trips"), itemId: v.id("tripItems"),
     expected: v.object({ title: v.string(), kind: v.string(), address: v.optional(v.string()), destCity: v.string() }),
     patch: v.object({ image: v.optional(v.string()), link: v.optional(v.string()) }),
+    uploadedImageId: v.optional(v.id("_storage")),
   },
-  handler: async (ctx, { tripId, itemId, expected, patch }) => {
+  handler: async (ctx, { tripId, itemId, expected, patch, uploadedImageId }) => {
+    const encodedRequest = JSON.stringify([tripId, itemId, expected.title, expected.kind, expected.address ?? null, expected.destCity, patch.image ?? null, patch.link ?? null]);
+    const requestDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encodedRequest));
+    const request = Array.from(new Uint8Array(requestDigest), byte => byte.toString(16).padStart(2, "0")).join("");
+    if (uploadedImageId) {
+      const receipt = await ctx.db.query("placeEnrichmentReceipts").withIndex("by_storage", q => q.eq("storageId", uploadedImageId)).unique();
+      if (receipt) {
+        if (receipt.request !== request) throw new Error("Upload already belongs to a different enrichment request.");
+        return { applied: receipt.applied };
+      }
+    }
     const item = await ctx.db.get(itemId);
     const trip = await ctx.db.get(tripId);
-    if (!item || !trip || item.tripId !== tripId || item.title !== expected.title || item.kind !== expected.kind ||
-        item.address !== expected.address || (trip.destCity ?? "") !== expected.destCity) return { applied: false };
+    const eligible = item && trip && item.tripId === tripId && item.title === expected.title && item.kind === expected.kind &&
+      item.address === expected.address && (trip.destCity ?? "") === expected.destCity;
     const changes: { image?: string; link?: string } = {};
-    if (!item.image && patch.image) changes.image = patch.image;
-    if (!item.link && patch.link) changes.link = patch.link;
-    if (!changes.image && !changes.link) return { applied: false };
-    await ctx.db.patch(itemId, changes);
-    return { applied: true };
+    if (eligible && !item.image && patch.image) changes.image = patch.image;
+    if (eligible && !item.link && patch.link) changes.link = patch.link;
+    const applied = !!(changes.image || changes.link);
+    // The receipt, file decision and item patch belong to the same transaction.
+    // An uncertain replay therefore cannot delete a previously accepted image.
+    if (uploadedImageId) {
+      if (!changes.image) await ctx.storage.delete(uploadedImageId);
+      await ctx.db.insert("placeEnrichmentReceipts", { storageId: uploadedImageId, request, applied });
+    }
+    if (applied) await ctx.db.patch(itemId, changes);
+    return { applied };
   },
 });
 
