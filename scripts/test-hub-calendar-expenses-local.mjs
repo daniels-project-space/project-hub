@@ -146,6 +146,19 @@ async function tab(debugPort){const r=await fetch(`http://127.0.0.1:${debugPort}
     console.log('Ten concurrent hunt-capacity races passed without provider calls.');
     const admin=new ConvexHttpClient(url), rivalAdmin=new ConvexHttpClient(url);
     admin.setAdminAuth(key);rivalAdmin.setAdminAuth(key);
+    const revisionAsset=(await client.mutation(anyApi.wealth.setCashValue,{valueGBP:10,vaultSession:session})).id;
+    await client.mutation(anyApi.wealth.setCashValue,{valueGBP:11,vaultSession:session});
+    await assert.rejects(admin.mutation(anyApi.wealth._setAssetValue,{id:revisionAsset,valueGBP:99,pricedAt:1,expectedRevision:0}),/changed/);
+    const revisionRace=await Promise.allSettled([
+      admin.mutation(anyApi.wealth._setAssetValue,{id:revisionAsset,valueGBP:12,pricedAt:2,expectedRevision:1}),
+      rivalAdmin.mutation(anyApi.wealth._setAssetValue,{id:revisionAsset,valueGBP:13,pricedAt:2,expectedRevision:1}),
+    ]);
+    assert.equal(revisionRace.filter(result=>result.status==='fulfilled').length,1);
+    assert.equal(revisionRace.filter(result=>result.status==='rejected').length,1);
+    const revisionRow=(await client.query(anyApi.wealth.getWealth,{vaultSession:session})).byCategory.cash.assets.find(row=>row._id===revisionAsset);
+    assert.equal(revisionRow.revision,2);assert.ok([12,13].includes(revisionRow.lastValueGBP));
+    await client.mutation(anyApi.wealth.removeAsset,{id:revisionAsset,vaultSession:session});
+    console.log('Disposable backend rejected a stale refresh and serialized simultaneous same-revision refreshes.');
     for(let i=0;i<10;i++) {
       const id=await client.mutation(anyApi.hunts.add,{query:'Synthetic run claim',vaultSession:session});
       const tokens=['fixture-a-'+i,'fixture-b-'+i];

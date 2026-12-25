@@ -40,6 +40,16 @@ function assertFinite(name: string, value: number | undefined): void {
   }
 }
 
+/** All asset updates use the same monotonic revision, including refreshes. */
+async function patchAsset(ctx: MutationCtx, id: Id<"assets">, patch: Record<string, unknown>, expectedRevision?: number) {
+  const current = await ctx.db.get(id);
+  if (!current) throw new Error("Asset no longer exists.");
+  const revision = current.revision ?? 0;
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER) throw new Error("Invalid asset revision.");
+  if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision !== revision)) throw new Error("Asset changed since it was read.");
+  await ctx.db.patch(id, { ...patch, revision: revision + 1 });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Server-only secret read (NEVER exposed to client — internalQuery)
 // Used by actions in wealthActions.ts via ctx.runQuery(internal.wealth.readSecret).
@@ -105,7 +115,7 @@ export const _upsertAutoAsset = internalMutation({
     }
 
     if (existing) {
-      await ctx.db.patch(existing._id, patch);
+      await patchAsset(ctx, existing._id, patch);
       return existing._id;
     }
     return await ctx.db.insert("assets", {
@@ -123,9 +133,9 @@ export const _upsertAutoAsset = internalMutation({
 });
 
 export const _setAssetValue = internalMutation({
-  args: { id: v.id("assets"), valueGBP: v.number(), pricedAt: v.number() },
-  handler: async (ctx, { id, valueGBP, pricedAt }) => {
-    await ctx.db.patch(id, { lastValueGBP: valueGBP, lastPricedAt: pricedAt });
+  args: { id: v.id("assets"), valueGBP: v.number(), pricedAt: v.number(), expectedRevision: v.number() },
+  handler: async (ctx, { id, valueGBP, pricedAt, expectedRevision }) => {
+    await patchAsset(ctx, id, { lastValueGBP: valueGBP, lastPricedAt: pricedAt }, expectedRevision);
   },
 });
 
@@ -535,7 +545,7 @@ export const _setAiIncome = internalMutation({
     const assets = await ctx.db.query("assets").collect();
     const asset = assets.find((a) => a.externalRef === "distrokid-music");
     if (asset) {
-      await ctx.db.patch(asset._id, {
+      await patchAsset(ctx, asset._id, {
         lastValueGBP: args.balanceGbp,
         lastPricedAt: now,
       });
@@ -812,6 +822,7 @@ export async function readWealth(ctx: QueryCtx) {
       byCategory[cat].total += val;
       byCategory[cat].assets.push({
         _id: a._id,
+        revision: a.revision ?? 0,
         label: a.label,
         category: a.category,
         source: a.source,
@@ -1134,7 +1145,7 @@ export const upsertAsset = mutation({
         patch.lastValueGBP = a.lastValueGBP;
         patch.lastPricedAt = Date.now();
       }
-      await ctx.db.patch(a.id, patch);
+      await patchAsset(ctx, a.id, patch);
       // Refresh the live doc so the PREFERRED headline + tiles update now.
       await recomputeLiveDoc(ctx);
       return a.id;
@@ -1199,7 +1210,7 @@ export const setManualAssetValue = mutation({
     if (!match) {
       throw new Error(`No manual asset found with label "${label}"`);
     }
-    await ctx.db.patch(match._id, {
+    await patchAsset(ctx, match._id, {
       lastValueGBP: valueGBP,
       lastPricedAt: Date.now(),
     });
@@ -1294,7 +1305,7 @@ export const setCashValue = mutation({
     if (matches.length > 1) throw new Error("Multiple manual cash accounts have this label; resolve the duplicate before editing.");
     const existing = matches[0];
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      await patchAsset(ctx, existing._id, {
         lastValueGBP: valueGBP,
         lastPricedAt: Date.now(),
       });
@@ -1486,7 +1497,7 @@ export const ingest = mutation({
     );
     const spot = Math.max(0, Math.round(a.spotGbp));
     if (binanceAsset) {
-      await ctx.db.patch(binanceAsset._id, {
+      await patchAsset(ctx, binanceAsset._id, {
         lastValueGBP: spot,
         lastPricedAt: now,
         externalRef: "binance",
@@ -1685,7 +1696,7 @@ export const bankMonthlyCashflow = internalMutation({
     const amount = cf.confirmedRentalGbp - cf.expensesMonthlyGbp;
     const existing = await findSavingsAsset(ctx);
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      await patchAsset(ctx, existing._id, {
         lastValueGBP: (existing.lastValueGBP ?? 0) + amount,
         lastPricedAt: Date.now(),
       });
@@ -1737,7 +1748,7 @@ export const checkinSavings = mutation({
     const monthKey = new Date().toISOString().slice(0, 7);
     const existing = await findSavingsAsset(ctx);
     if (existing) {
-      await ctx.db.patch(existing._id, {
+      await patchAsset(ctx, existing._id, {
         lastValueGBP: valueGBP,
         lastPricedAt: Date.now(),
       });

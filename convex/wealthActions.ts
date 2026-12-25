@@ -520,6 +520,7 @@ export const refreshPricesInternal = internalAction({
           if (quoteGBP !== null) {
             await ctx.runMutation(internal.wealth._setAssetValue, {
               id: a._id,
+              expectedRevision: a.revision ?? 0,
               valueGBP: qty * quoteGBP,
               pricedAt: now,
             });
@@ -538,6 +539,7 @@ export const refreshPricesInternal = internalAction({
           if (qty > 0 && goldGbpPerOz !== null) {
             await ctx.runMutation(internal.wealth._setAssetValue, {
               id: a._id,
+              expectedRevision: a.revision ?? 0,
               valueGBP: qty * goldGbpPerOz,
               pricedAt: now,
             });
@@ -561,6 +563,7 @@ export const refreshPricesInternal = internalAction({
           if (fx !== null) {
             await ctx.runMutation(internal.wealth._setAssetValue, {
               id: a._id,
+              expectedRevision: a.revision ?? 0,
               valueGBP: bal * fx,
               pricedAt: now,
             });
@@ -575,6 +578,7 @@ export const refreshPricesInternal = internalAction({
           if (fx !== null) {
             await ctx.runMutation(internal.wealth._setAssetValue, {
               id: a._id,
+              expectedRevision: a.revision ?? 0,
               valueGBP: bal * fx,
               pricedAt: now,
             });

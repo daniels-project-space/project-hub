@@ -114,6 +114,7 @@ export default defineSchema({
 
   // Tracked assets across all categories.
   assets: defineTable({
+    revision: v.optional(v.number()),
     category: v.union(
       v.literal("crypto"),
       v.literal("stocks"),
